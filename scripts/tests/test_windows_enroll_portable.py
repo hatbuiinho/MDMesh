@@ -36,6 +36,7 @@ class PortableTests(unittest.TestCase):
                 self.assertIn(b'--permissions-only', z.read('MDMesh-Enroll/Grant-Permissions.cmd'))
                 self.assertIn(b'--diagnose-accounts', z.read('MDMesh-Enroll/Diagnose-Accounts.cmd'))
                 self.assertIn(b'--manage-accounts', z.read('MDMesh-Enroll/Manage-Accounts.cmd'))
+                self.assertIn(b'--reenroll', z.read('MDMesh-Enroll/Reenroll.cmd'))
                 self.assertNotIn(b'--enroll', z.read('MDMesh-Enroll/Enroll.cmd'))
                 self.assertIn(b'main menu', z.read('MDMesh-Enroll/README.txt'))
                 self.assertEqual(z.read('MDMesh-Enroll/.env').decode(), config)

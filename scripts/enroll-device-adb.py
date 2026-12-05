@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Interactive ADB enrollment or verified recovery of an existing MDMesh registration."""
 import argparse
+from contextlib import contextmanager
 import getpass
 import hashlib
 import importlib.util
@@ -23,6 +24,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = 'com.mdmesh.agent'
 ADMIN = PACKAGE + '/com.mdmesh.agent.admin.AdminReceiver'
+MIN_REENROLL_VERSION_CODE = 1051
 
 
 def load_module(name, path):
@@ -149,6 +151,11 @@ class Device:
             if command[:2] == ['input', 'text']:
                 raise ValueError('ADB khong nhap duoc du lieu tren thiet bi; mo khoa man hinh roi thu lai.')
             detail = (result.stderr + '\n' + result.stdout).strip()
+            if command[:2] == ['uiautomator', 'dump']:
+                # Android can write the XML successfully and exit nonzero during UI transitions.
+                if re.search(r'UI (?:hierchary|hierarchy) dumped to:', detail, re.IGNORECASE):
+                    return detail
+                raise ValueError('UI Automator chua doc duoc man hinh: ' + detail[:300])
             if command[:2] == ['dpm', 'set-device-owner'] and 'already some accounts' in detail:
                 raise AccountsBlockDeviceOwner('Khong the thiet lap Device Owner vi thiet bi dang co tai khoan. '
                                  '\n' + self.account_diagnostics())
@@ -350,36 +357,106 @@ class Device:
         if not user.isdigit():
             raise ValueError('Khong xac dinh duoc user Android hien tai.')
         sdk = int(self.shell('getprop', 'ro.build.version.sdk').strip())
-        operations = [('GET_USAGE_STATS', 'Usage Access')]
+        operations = [('GET_USAGE_STATS', 'Usage Access', 'android.settings.USAGE_ACCESS_SETTINGS')]
         if sdk >= 31:
-            operations.append(('SCHEDULE_EXACT_ALARM', 'Chuong bao va loi nhac'))
-        for operation, label in operations:
-            self.shell('appops', 'set', '--user', user, PACKAGE, operation, 'allow')
-            state = self.shell('appops', 'get', '--user', user, PACKAGE, operation)
-            if not re.search(r'(?m)^\s*' + re.escape(operation) + r':\s*allow\b', state):
-                raise ValueError(f'Android chua xac nhan quyen {label} da duoc cho phep.')
-            print(f'Da cap va xac minh: {label}', flush=True)
+            operations.append(('SCHEDULE_EXACT_ALARM', 'Chuong bao va loi nhac',
+                               'android.settings.REQUEST_SCHEDULE_EXACT_ALARM'))
+        for operation, label, action in operations:
+            self.grant_appop(user, operation, label, action)
         if sdk < 31:
             print('Android duoi 12: khong can cap rieng quyen Chuong bao va loi nhac.', flush=True)
 
         self.grant_location_access(user, sdk)
 
+    def appop_allowed(self, user, operation):
+        state = self.shell('appops', 'get', '--user', user, PACKAGE, operation)
+        return bool(re.search(r'(?m)^\s*' + re.escape(operation) + r':\s*allow\b', state))
+
+    def grant_appop(self, user, operation, label, action):
+        try:
+            self.shell('appops', 'set', '--user', user, PACKAGE, operation, 'allow')
+        except ValueError as error:
+            if 'MANAGE_APP_OPS_MODES' not in str(error):
+                raise
+            while not self.appop_allowed(user, operation):
+                print(f'Android chan ADB cap {label}. Hay cho phep MDMesh Agent trong Cai dat tren dien thoai.',
+                      flush=True)
+                result = self.shell('am', 'start', '-W', '--user', user, '-a', action, '-d', 'package:' + PACKAGE)
+                if 'Error:' in result:
+                    self.shell('am', 'start', '-W', '--user', user, '-a', 'android.settings.SETTINGS')
+                elif operation == 'SCHEDULE_EXACT_ALARM' and self.exact_alarm_enabled_in_settings():
+                    break
+                if ask('Nhan Enter sau khi da bat quyen de kiem tra lai, q de dung', 'r').lower() == 'q':
+                    raise ValueError(f'Da dung truoc khi Android xac nhan quyen {label}.')
+            print(f'Da xac minh: {label}', flush=True)
+            return
+        if not self.appop_allowed(user, operation):
+            raise ValueError(f'Android chua xac nhan quyen {label} da duoc cho phep.')
+        print(f'Da cap va xac minh: {label}', flush=True)
+
+    def exact_alarm_enabled_in_settings(self):
+        # Some Android versions allow exact alarms with appops in its default mode.
+        # Verify the actual toggle on the package-specific Settings screen we just opened.
+        windows = self.shell('dumpsys', 'window')
+        if not re.search(r'mCurrentFocus=Window\{[^\n}]*\scom\.android\.settings/[^\n}]*\$AlarmsAndRemindersAppActivity\}', windows):
+            return False
+        try:
+            nodes = self.nodes()
+        except ValueError:
+            return False
+        switches = [node for node in nodes if node.get('package') == 'com.android.settings'
+                    and node.get('resource-id') == 'android:id/switch_widget'
+                    and node.get('checkable') == 'true']
+        return len(switches) == 1 and switches[0].get('checked') == 'true'
+
     def grant_location_access(self, user, sdk):
         permissions = ['ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION']
         if sdk >= 29:
             permissions.append('ACCESS_BACKGROUND_LOCATION')
+        def granted_permissions():
+            # Inspect runtime grants for this user, never requested permissions or another user.
+            package_state = self.shell('dumpsys', 'package', PACKAGE)
+            user_state = re.search(r'(?ms)^\s*User ' + re.escape(user)
+                                   + r':(.*?)(?=^\s*User \d+:|\Z)', package_state)
+            return set(re.findall(r'android\.permission\.(\w+):\s*granted=true\b',
+                                  user_state[1] if user_state else ''))
+
+        granted = granted_permissions()
         for permission in permissions:
-            self.shell('pm', 'grant', '--user', user, PACKAGE, 'android.permission.' + permission)
-        # Inspect this user's runtime grants, not another user's state or requested permissions.
-        package_state = self.shell('dumpsys', 'package', PACKAGE)
-        user_state = re.search(r'(?ms)^\s*User ' + re.escape(user)
-                               + r':(.*?)(?=^\s*User \d+:|\Z)', package_state)
+            if permission in granted:
+                continue
+            try:
+                self.shell('pm', 'grant', '--user', user, PACKAGE, 'android.permission.' + permission)
+            except ValueError as error:
+                # Device Owner may grant and policy-fix the permission between our read and grant.
+                granted = granted_permissions()
+                if permission not in granted:
+                    if 'GRANT_RUNTIME_PERMISSIONS' not in str(error):
+                        raise
+                    while not set(permissions).issubset(granted):
+                        self.shell('am', 'start', '-W', '--user', user, '-a',
+                                   'android.settings.APPLICATION_DETAILS_SETTINGS', '-d', 'package:' + PACKAGE)
+                        print('Android chan ADB cap quyen vi tri. Vao Quyen > Vi tri, chon Luon cho phep '
+                              'va bat Vi tri chinh xac cho MDMesh Agent.', flush=True)
+                        if ask('Nhan Enter de kiem tra quyen vi tri, q de dung', 'r').lower() == 'q':
+                            raise ValueError('Da dung truoc khi xac minh quyen vi tri.')
+                        granted = granted_permissions()
+                    break
+        granted = granted_permissions()
         for permission in permissions:
-            if user_state is None or not re.search(
-                    r'android\.permission\.' + permission + r':\s*granted=true\b', user_state[1]):
+            if permission not in granted:
                 raise ValueError(f'Android chua xac nhan quyen vi tri {permission} da duoc cap.')
         if sdk >= 30:
-            self.shell('cmd', 'location', 'set-location-enabled', 'true', '--user', user)
+            try:
+                self.shell('cmd', 'location', 'set-location-enabled', 'true', '--user', user)
+            except ValueError as error:
+                if 'WRITE_SECURE_SETTINGS' not in str(error):
+                    raise
+                while self.shell('cmd', 'location', 'is-location-enabled', '--user', user).strip() != 'true':
+                    self.shell('am', 'start', '-W', '--user', user, '-a', 'android.settings.LOCATION_SOURCE_SETTINGS')
+                    print('Android chan ADB bat GPS. Hay bat Vi tri tren dien thoai.', flush=True)
+                    if ask('Nhan Enter de kiem tra GPS, q de dung', 'r').lower() == 'q':
+                        raise ValueError('Da dung truoc khi xac minh dich vu vi tri/GPS.')
             enabled = self.shell('cmd', 'location', 'is-location-enabled', '--user', user).strip()
             if enabled != 'true':
                 raise ValueError('Android chua xac nhan da bat dich vu vi tri/GPS.')
@@ -403,10 +480,24 @@ class Device:
                 if isinstance(error, ValueError) and not str(error).startswith('UI Automator'):
                     raise
                 last_error = str(error)
+                if attempt == 0 and 'null root node' in last_error:
+                    self.recover_agent_focus()
             if attempt < 5:
                 time.sleep(2)
         raise ValueError('UI Automator khong doc duoc giao dien sau 6 lan thu. '
                          'Mo khoa thiet bi, giu Agent o phia truoc va thu lai. ' + last_error)
+
+    def recover_agent_focus(self):
+        # Never send navigation keys to a lock screen, dialog, or another app.
+        windows = self.shell('dumpsys', 'window', 'windows')
+        if not re.search(r'mCurrentFocus=Window\{[^\n}]*\s'
+                         + re.escape(PACKAGE) + r'/com\.mdmesh\.agent\.MainActivity\}', windows):
+            return
+        ime = self.shell('dumpsys', 'input_method')
+        if re.search(r'\bmInputShown=true\b', ime):
+            self.shell('input', 'keyevent', 'KEYCODE_BACK')
+        # Move focus without activating any button or submitting the form.
+        self.shell('input', 'keyevent', 'KEYCODE_TAB')
 
     def _dump_nodes(self):
         # Some Android builds only print a success message for /dev/tty and
@@ -486,6 +577,53 @@ class Device:
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', node.get('bounds', '')))
         self.shell('input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
 
+    @contextmanager
+    def enrollment_keyboard(self):
+        """Temporarily use an enabled Latin keyboard; preserve the user's IME choice."""
+        user = self.shell('am', 'get-current-user').strip()
+        if not user.isdigit():
+            raise ValueError('Khong xac dinh duoc user Android hien tai.')
+        current = self.shell('settings', '--user', user, 'get', 'secure', 'default_input_method').strip()
+        if not current or current == 'null':
+            raise ValueError('Khong doc duoc ban phim hien tai; chua nhap du lieu enroll.')
+        candidates = (
+            'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME',
+            'com.android.inputmethod.latin/.LatinIME',
+            'com.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME',
+        )
+        if current in candidates:
+            yield
+            return
+        try:
+            enabled = set(self.shell('ime', 'list', '-s').splitlines())
+        except ValueError as error:
+            if 'WRITE_SECURE_SETTINGS' not in str(error):
+                raise
+            enabled = set()
+        target = next((ime for ime in candidates if ime in enabled), None)
+        if target is None:
+            yield
+            return
+        try:
+            # Older Android supports ime set only for the current foreground user.
+            self.shell('ime', 'set', target)
+        except ValueError as error:
+            if 'WRITE_SECURE_SETTINGS' not in str(error):
+                raise
+            yield
+            return
+        print('Tam chuyen ban phim de nhap URL/token enroll; se khoi phuc ban phim cu.', flush=True)
+        try:
+            selected = self.shell('settings', '--user', user, 'get', 'secure', 'default_input_method').strip()
+            if selected != target:
+                raise ValueError('Android chua xac nhan chuyen ban phim; chua nhap du lieu enroll.')
+            yield
+        finally:
+            self.shell('ime', 'set', current)
+            restored = self.shell('settings', '--user', user, 'get', 'secure', 'default_input_method').strip()
+            if restored != current:
+                raise ValueError('Chua khoi phuc duoc ban phim cu; hay chon lai ban phim trong Cai dat Android.')
+
     def fill(self, name, text):
         node = self.find(lambda n: n.get('resource-id') == PACKAGE + ':id/' + name)
         self.tap(node)
@@ -502,7 +640,9 @@ class Device:
         # Confirm text before submitting a one-time token.
         actual = self.find(lambda n: n.get('resource-id') == PACKAGE + ':id/' + name)
         if actual.get('text') != text:
-            raise ValueError('Khong dien duoc du lieu chinh xac tren thiet bi; dung truoc khi gui dang ky.')
+            raise ValueError('Khong dien duoc du lieu chinh xac tren thiet bi; dung truoc khi gui dang ky. '
+                             'Neu dung Laban Key/bo go tieng Viet, hay chuyen sang ban phim tieng Anh '
+                             '(Gboard/Android), tat tu sua va thu lai.')
 
 
 def set_default_device_name(device, client, base, name, state=None):
@@ -525,7 +665,7 @@ def set_default_device_name(device, client, base, name, state=None):
     print(f'Da dat ten device: {name}', flush=True)
 
 
-def wait_for_registration(device, client, base, timeout=60):
+def wait_for_registration(device, client, base, timeout=60, previous_id=None):
     """Confirm registration independently of the next periodic check-in."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -539,6 +679,9 @@ def wait_for_registration(device, client, base, timeout=60):
         if state.get('kind') == 'existing':
             if state.get('server', '').rstrip('/') != base.rstrip('/'):
                 raise ValueError('Agent dang luu may chu khac voi may chu da chon; khong dang ky lai.')
+            if state['deviceId'] == previous_id:
+                time.sleep(2)
+                continue
             row = client.request('private/devices/number/' + urllib.parse.quote(state['deviceId'], safe=''))
             if (isinstance(row, dict) and row.get('number') == state['deviceId']
                     and type(row.get('id')) is int and row['id'] > 0 and device.is_owner()):
@@ -546,6 +689,62 @@ def wait_for_registration(device, client, base, timeout=60):
         time.sleep(2)
     raise ValueError('Chua xac minh duoc dang ky tren Agent va server trong thoi gian cho. '
                      'Neu Agent da co ma thiet bi, khong enroll lai de tranh tao token thua.')
+
+
+def require_missing_registration(client, state, base):
+    if state.get('kind') != 'existing' or state.get('server', '').rstrip('/') != base.rstrip('/'):
+        raise ValueError('Can ma dang ky cu tren dung server. Neu Agent chua dang ky, chon muc 1.')
+    device_id = urllib.parse.quote(state['deviceId'], safe='')
+    for path, missing in (
+        ('private/devices/number/' + device_id, 'error.notfound.device'),
+        (f'private/agent/v1/devices/{device_id}/state', 'error.agent.device.unknown'),
+    ):
+        try:
+            client.request(path)
+        except release.ApiError as error:
+            if error.code == missing:
+                continue
+            raise
+        raise ValueError('Server van nhan dien ma dang ky cu. Hay dong bo thiet bi hien co.')
+
+
+def open_agent(device):
+    device.shell('am', 'start', '-W', '-n', PACKAGE + '/com.mdmesh.agent.MainActivity',
+                 '--ei', 'agentDestination', '0')
+
+
+def submit_reenrollment(device, client):
+    def recovery_button(node):
+        return node.get('class') == 'android.widget.Button' and node.get('text') == 'Đăng ký lại thiết bị'
+
+    # Start above the form, then check both controls before requesting a single-use token.
+    for _ in range(10):
+        if any(node.get('text') == 'TRẠNG THÁI THIẾT BỊ' for node in device.nodes()):
+            break
+        device.scroll(upward=True)
+    try:
+        device.find(lambda n: n.get('resource-id') == PACKAGE + ':id/enrollment_token')
+        device.find(recovery_button)
+    except ValueError as error:
+        raise ValueError('Agent chua hien form Dang ky lai. Can APK ho tro dang ky lai va '
+                         'Agent nhan phan hoi tu choi thong tin dang ky cu. Chua tao token.') from error
+    device.scroll(upward=True)
+    device.find(lambda n: n.get('resource-id') == PACKAGE + ':id/enrollment_token')
+    print('Dang tao token moi...', flush=True)
+    device.fill('enrollment_token', mint_token(client))
+    device.tap(device.find(recovery_button))
+    print('Da gui dang ky. Dang cho Agent xac nhan...', flush=True)
+
+
+def wait_for_reenrollment_checkin(client, state, timeout=60):
+    path = 'private/agent/v1/devices/' + urllib.parse.quote(state['deviceId'], safe='') + '/state'
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        snapshot = client.request(path) or {}
+        if (snapshot.get('updatedAt') or 0) > 0:
+            return
+        time.sleep(2)
+    raise ValueError('Da dang ky lai nhung chua thay check-in tren server. Kiem tra mang va trang thai Agent.')
 
 
 def verify_existing_enrollment(device, client, state, base, timeout=60):
@@ -597,19 +796,20 @@ def select_device(requested_serial):
 
 def action_menu(arguments):
     actions = {'1': '--enroll', '2': '--diagnose-accounts',
-               '3': '--manage-accounts', '4': '--permissions-only'}
+               '3': '--manage-accounts', '4': '--permissions-only', '5': '--reenroll'}
     while True:
         print('\nMDMesh - Cong cu ADB\n'
               '  1. Cai APK moi nhat va enroll thiet bi\n'
               '  2. Kiem tra tai khoan Android va user/profile\n'
               '  3. Ho tro go tai khoan (thao tac tren dien thoai)\n'
               '  4. Cap va kiem tra quyen Agent, bat GPS\n'
+              '  5. Dang ky lai thiet bi co ban ghi da mat tren server\n'
               '  0. Thoat')
         choice = ask('Chon chuc nang', '0')
         if choice == '0':
             return 0
         if choice not in actions:
-            print('Lua chon khong hop le. Chon tu 0 den 4.')
+            print('Lua chon khong hop le. Chon tu 0 den 5.')
             continue
         result = main([*arguments, actions[choice]])
         if result == 130:
@@ -622,6 +822,7 @@ def main(argv=None):
     parser.add_argument('--serial')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--enroll', action='store_true', help='Cai APK moi nhat va enroll truc tiep, bo qua menu')
+    modes.add_argument('--reenroll', action='store_true', help='Dang ky lai Agent khi ban ghi cu khong con tren server')
     modes.add_argument('--diagnose-accounts', action='store_true', help='Chi doc tai khoan va user/profile Android; khong cai APK hoac enroll')
     modes.add_argument('--manage-accounts', action='store_true', help='Chon tai khoan, mo Cai dat de ban go va kiem tra lai; khong tu xoa tai khoan')
     modes.add_argument('--permissions-only', action='store_true', help='Cap Usage Access, Chuong bao/loi nhac, quyen vi tri va bat GPS; khong cai APK hoac enroll')
@@ -631,7 +832,7 @@ def main(argv=None):
     args = parser.parse_args(arguments)
     download_directory = None
     try:
-        if not (args.enroll or args.manage_accounts or args.diagnose_accounts or args.permissions_only):
+        if not (args.enroll or args.reenroll or args.manage_accounts or args.diagnose_accounts or args.permissions_only):
             return action_menu(arguments)
         if args.manage_accounts:
             select_device(args.serial).assist_accounts()
@@ -656,10 +857,22 @@ def main(argv=None):
         client = release.Client(base)
         login(client, username, password)
         password = None
+        previous = None
+        if args.reenroll:
+            if not device.is_owner():
+                raise ValueError('Dang ky lai can Agent dang giu quyen Device Owner.')
+            open_agent(device)
+            previous = device.enrollment_state()
+            require_missing_registration(client, previous, base)
         published = newest_published(client)
+        if previous and published['versionCode'] < MIN_REENROLL_VERSION_CODE:
+            raise ValueError(f"Server moi co Agent {published.get('versionName', '')} "
+                             f"(build {published['versionCode']}). Dang ky lai can build "
+                             f'{MIN_REENROLL_VERSION_CODE} tro len. Chua cai APK hoac tao token.')
         print(f"APK server: {published.get('versionName', '')} (versionCode {published['versionCode']})"
               f"\nThiet bi: {serial}\nServer: {base}")
-        if ask('Tai APK server, cai va enroll thiet bi nay? (y/n)', 'y').lower() not in ('y', 'yes'):
+        prompt = 'Cai APK server va dang ky lai thiet bi nay?' if previous else 'Tai APK server, cai va enroll thiet bi nay?'
+        if ask(prompt + ' (y/n)', 'n' if previous else 'y').lower() not in ('y', 'yes'):
             print('Da huy.'); return 0
         download_directory = tempfile.TemporaryDirectory(prefix='mdmesh-enroll-')
         print('Dang tai APK va kiem tra SHA256...', flush=True)
@@ -672,6 +885,8 @@ def main(argv=None):
             raise ValueError('ADB chua xac nhan cai APK thanh cong.')
         print('Da cai APK thanh cong.', flush=True)
         restoring_owner = not device.is_owner()
+        if previous and restoring_owner:
+            raise ValueError('Agent khong con quyen Device Owner. Dung dang ky lai truoc khi tao token.')
         if restoring_owner:
             print('Dang thiet lap Device Owner...', flush=True)
             if not device.ensure_device_owner():
@@ -680,38 +895,48 @@ def main(argv=None):
         if not device.is_owner():
             raise ValueError('Chua co Device Owner. Kiem tra tai khoan/owner cu. Script khong xoa du lieu.')
         device.grant_special_access()
-        device.shell('am', 'start', '-W', '-n', PACKAGE + '/com.mdmesh.agent.MainActivity',
-                     '--ei', 'agentDestination', '0')
-        state = device.enrollment_state()
-        if state['kind'] == 'existing':
-            if restoring_owner:
-                verify_existing_enrollment(device, client, state, base)
-            else:
-                wait_for_registration(device, client, base)
-                print('Thiet bi da dang ky tren dung server va Device Owner hop le; khong can enroll lai.', flush=True)
+        with device.enrollment_keyboard():
+            open_agent(device)
+            state = device.enrollment_state()
+            if previous:
+                if state != previous:
+                    raise ValueError('Dang ky tren Agent da thay doi. Hay kiem tra lai truoc khi tiep tuc.')
+                require_missing_registration(client, state, base)
+                submit_reenrollment(device, client)
+                state = wait_for_registration(device, client, base, previous_id=previous['deviceId'])
+                set_default_device_name(device, client, base, device.phone_name(), state=state)
+                wait_for_reenrollment_checkin(client, state)
+                print('Dang ky lai thanh cong: server da nhan check-in voi ma thiet bi moi.', flush=True)
+                return 0
+            if state['kind'] == 'existing':
+                if restoring_owner:
+                    verify_existing_enrollment(device, client, state, base)
+                else:
+                    wait_for_registration(device, client, base)
+                    print('Thiet bi da dang ky tren dung server va Device Owner hop le; khong can enroll lai.', flush=True)
+                return 0
+            name = device.phone_name()
+            print(f'Ten device mac dinh: {name}', flush=True)
+            # Inspection may have scrolled the form offscreen; restart at the top before filling.
+            device.scroll(upward=True)
+            device.fill('enrollment_server', base)
+            # Verify the form is available BEFORE minting the token.
+            print('Dang tim o Ma dang ky; chi cuon neu o chua hien thi...', flush=True)
+            device.find(lambda n: n.get('resource-id') == PACKAGE + ':id/enrollment_token')
+            print('Dang tao token moi...', flush=True)
+            token = mint_token(client)
+            print('Dang nhap va xac minh Ma dang ky...', flush=True)
+            device.fill('enrollment_token', token)
+            token = None
+            print('Da xac minh Ma dang ky. Dang tim nut Dang ky thiet bi...', flush=True)
+            button = device.find(lambda n: n.get('class') == 'android.widget.Button' and n.get('text') == '\u0110\u0103ng k\xfd thi\u1ebft b\u1ecb')
+            device.tap(button)
+            print('Da gui dang ky. Dang cho Agent xac nhan...', flush=True)
+            state = wait_for_registration(device, client, base)
+            print('Enroll thanh cong: ma thiet bi da luu trong Agent, server da co ban ghi va Device Owner hop le.', flush=True)
+            set_default_device_name(device, client, base, name, state=state)
+            print('Check-in la buoc rieng; xem trang thai ket noi trong Agent hoac tren web.', flush=True)
             return 0
-        name = device.phone_name()
-        print(f'Ten device mac dinh: {name}', flush=True)
-        # Inspection may have scrolled the form offscreen; restart at the top before filling.
-        device.scroll(upward=True)
-        device.fill('enrollment_server', base)
-        # Verify the form is available BEFORE minting the token.
-        print('Dang tim o Ma dang ky; chi cuon neu o chua hien thi...', flush=True)
-        device.find(lambda n: n.get('resource-id') == PACKAGE + ':id/enrollment_token')
-        print('Dang tao token moi...', flush=True)
-        token = mint_token(client)
-        print('Dang nhap va xac minh Ma dang ky...', flush=True)
-        device.fill('enrollment_token', token)
-        token = None
-        print('Da xac minh Ma dang ky. Dang tim nut Dang ky thiet bi...', flush=True)
-        button = device.find(lambda n: n.get('class') == 'android.widget.Button' and n.get('text') == '\u0110\u0103ng k\xfd thi\u1ebft b\u1ecb')
-        device.tap(button)
-        print('Da gui dang ky. Dang cho Agent xac nhan...', flush=True)
-        state = wait_for_registration(device, client, base)
-        print('Enroll thanh cong: ma thiet bi da luu trong Agent, server da co ban ghi va Device Owner hop le.', flush=True)
-        set_default_device_name(device, client, base, name, state=state)
-        print('Check-in la buoc rieng; xem trang thai ket noi trong Agent hoac tren web.', flush=True)
-        return 0
     except (OSError, ValueError, subprocess.SubprocessError, ET.ParseError, urllib.error.URLError) as error:
         if isinstance(error, urllib.error.HTTPError):
             message = f'API tra HTTP {error.code}; kiem tra URL, tai khoan va quyen edit_devices.'

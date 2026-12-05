@@ -74,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var enrollButton: Button
     private var enrolling = false
     private lateinit var manualEnrollSection: LinearLayout
+    private lateinit var enrollmentTitle: TextView
+    private lateinit var enrollmentServerLabel: TextView
     private lateinit var tokenInput: EditText
     private lateinit var serverInput: EditText
     private lateinit var manualEnrollStatus: TextView
@@ -177,8 +179,12 @@ class MainActivity : AppCompatActivity() {
             serverValue.text = serverConfig.baseUrl()
             scheduleSection.visibility = if (appUsage.currentPolicy()?.schedules?.any { it.enabled } == true) View.VISIBLE else View.GONE
             restCard.text = com.mdmesh.agent.usage.RestScheduleActivity.summary(this@MainActivity, appUsage)
-            manualEnrollSection.visibility =
-                if (id.isNullOrBlank() && isDeviceOwner()) View.VISIBLE else View.GONE
+            val recovery = registered && checkInCoordinator.canReenroll()
+            manualEnrollSection.visibility = if (managed && (!registered || recovery)) View.VISIBLE else View.GONE
+            enrollmentTitle.text = if (recovery) "Đăng ký lại thiết bị" else "Đăng ký thiết bị"
+            enrollmentServerLabel.visibility = if (recovery) View.GONE else View.VISIBLE
+            serverInput.visibility = enrollmentServerLabel.visibility
+            if (!enrolling) enrollButton.text = enrollmentTitle.text
         }
     }
 
@@ -203,8 +209,14 @@ class MainActivity : AppCompatActivity() {
         }
         if (enrolling) return
         lifecycleScope.launch {
-            if (!deviceIdStore.current().isNullOrBlank()) {
-                refresh()
+            val previousId = deviceIdStore.current()
+            if (!previousId.isNullOrBlank()) {
+                if (!checkInCoordinator.canReenroll() || !UsageAccessGate.isGranted(this@MainActivity)) {
+                    refresh()
+                    return@launch
+                }
+                tokenInput.text.clear()
+                runManualEnrollment(previousId, token)
                 return@launch
             }
             serverConfig.save(url)
@@ -225,7 +237,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun runManualEnrollment() {
+    private fun runManualEnrollment(previousId: String? = null, token: String? = null) {
         if (enrolling) return
         enrolling = true
         enrollButton.isEnabled = false
@@ -233,7 +245,10 @@ class MainActivity : AppCompatActivity() {
         manualEnrollStatus.text = "Đang kết nối với máy chủ…"
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) { checkInCoordinator.runOnce() }
+                withContext(Dispatchers.IO) {
+                    if (previousId == null) checkInCoordinator.runOnce()
+                    else checkInCoordinator.reenroll(previousId, requireNotNull(token))
+                }
                 manualEnrollStatus.text = "Đăng ký thành công."
             } catch (e: CancellationException) {
                 throw e
@@ -242,7 +257,7 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 enrolling = false
                 enrollButton.isEnabled = true
-                enrollButton.text = "Đăng ký thiết bị"
+                enrollButton.text = enrollmentTitle.text
             }
             refresh()
         }
@@ -279,9 +294,11 @@ class MainActivity : AppCompatActivity() {
 
         manualEnrollSection = card().apply {
             visibility = View.GONE
-            addView(text("Đăng ký thiết bị", 20f, TEXT, bold = true))
+            enrollmentTitle = text("Đăng ký thiết bị", 20f, TEXT, bold = true)
+            addView(enrollmentTitle)
             addView(text("Dùng mã đăng ký và địa chỉ máy chủ do quản trị viên cung cấp.", 14f, MUTED).apply { setPadding(0, dp(8), 0, dp(20)) })
-            addView(text("Địa chỉ máy chủ", 13f, TEXT, bold = true))
+            enrollmentServerLabel = text("Địa chỉ máy chủ", 13f, TEXT, bold = true)
+            addView(enrollmentServerLabel)
             serverInput = input("https://mdm.example.com", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply {
                 setText(serverConfig.baseUrl())
                 id = R.id.enrollment_server

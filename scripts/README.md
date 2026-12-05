@@ -15,6 +15,23 @@ installation/enrollment uses the server.
 Existing action flags still run directly. Use `--enroll` to run installation and
 enrollment directly without the menu. `--help` lists all options.
 
+For a managed Agent whose device record is missing from its server, choose
+**5. Đăng ký lại** or run:
+
+```bash
+bash scripts/enroll-device-adb.sh --reenroll
+```
+
+On Windows, choose the same menu option or open `Reenroll.cmd`. Keep the
+phone unlocked. The server's published Agent APK must support re-enrollment.
+The helper checks the old registration on the same server before creating a
+token and verifies a new check-in. Re-enrollment preserves Device Owner and
+Android app data. The new record uses the token/customer configuration.
+
+If Android blocks ADB from setting special permissions, the script opens
+Settings and waits for you to enable the permission for MDMesh Agent on the
+phone. Press Enter to verify the permission and continue.
+
 If Android blocks Device Owner because accounts remain during enrollment, the
 helper offers guided account removal immediately. Choose `1` to select an account
 and handle it on the phone, `r` to retry Device Owner, or `q` to stop enrollment.

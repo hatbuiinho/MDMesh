@@ -10,9 +10,10 @@ MDMesh Enroll - Windows portable (Windows 10/11 x64)
      2. Inspect Android accounts and users/profiles.
      3. Guided account removal (you confirm on the phone).
      4. Grant/verify Agent permissions and enable GPS.
+     5. Re-enroll a device whose server record is missing.
      0. Exit.
    Choose the function, then the device. Completed/failed actions return to the menu.
-   Only enrollment requires MDMesh server credentials. Ctrl+C cancels the script.
+   Enrollment and re-enrollment require MDMesh server credentials. Ctrl+C cancels the script.
    If accounts block Device Owner during enrollment, choose 1 at that prompt to
    open guided account removal immediately, r to retry, or q to stop enrollment.
    After accounts are gone, the helper retries and verifies Device Owner, then
@@ -22,6 +23,8 @@ MDMesh Enroll - Windows portable (Windows 10/11 x64)
 5. Keep MDMesh Agent visible and the phone unlocked until enrollment completes.
    Enrollment automatically grants precise/background location and enables GPS,
    alongside Usage Access and Alarms & reminders. Each permission is verified.
+   If Android blocks ADB from granting special access, enable it for MDMesh
+   Agent in the Settings screen opened on the phone, then press Enter to verify.
    After enrollment, the Android phone name becomes the default MDMesh display
    name (model is the fallback). An existing MDMesh display name is preserved.
 
@@ -41,6 +44,11 @@ New enrollment is confirmed by the Agent's saved device ID/server, the matching
 server device record, and Device Owner. It does not wait for the next periodic
 check-in or depend on the visible connection-success label. An already registered
 device with valid Device Owner is confirmed without minting another token.
+
+Reenroll.cmd: run option 5 directly. The helper checks the old registration on
+the same server, installs the published Agent update, and uses a fresh token
+while retaining Device Owner and Android app data. The published APK must
+support re-enrollment. The new record uses the token/customer configuration.
 
 Grant-Permissions.cmd: grant and verify Usage Access, Alarms & reminders, precise/background location, and enable GPS
 for an already installed Agent, without API login or another enrollment.

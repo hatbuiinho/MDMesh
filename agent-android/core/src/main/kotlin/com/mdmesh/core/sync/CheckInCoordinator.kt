@@ -59,7 +59,24 @@ class CheckInCoordinator @Inject constructor(
 
     private val mutex = Mutex()
 
+    fun canReenroll(): Boolean =
+        syncStatus.lastError.value?.message == "error.agent.unauthorized"
+
+    suspend fun reenroll(previousId: String, token: String): Unit = mutex.withLock {
+        check(identity.current() == previousId && canReenroll()) {
+            "Trạng thái đăng ký đã thay đổi. Hãy kiểm tra lại kết nối."
+        }
+        enrollment.reenroll(token)
+        // Results buffered under the previous registration belong to that device.
+        pending.drain()
+        runCheckIn()
+    }
+
     suspend fun runOnce(): Unit = mutex.withLock {
+        runCheckIn()
+    }
+
+    private suspend fun runCheckIn() {
         try {
             // Package broadcasts are not reliable on every OEM/Play Store combination. Reconcile
             // the locally persisted allowlist on every check-in as a desired-state safety net, so

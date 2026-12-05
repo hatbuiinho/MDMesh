@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import subprocess
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'enroll-device-adb.py'
@@ -320,6 +320,11 @@ User UserInfo{10:Work:30}:
         with patch.object(module.subprocess, 'run', return_value=result):
             self.assertIn('null root node', module.Device('adb', 'test').shell('uiautomator', 'dump', '/tmp/ui.xml'))
 
+    def test_ui_dump_allows_reading_xml_when_android_reports_dump_with_nonzero_exit(self):
+        result = subprocess.CompletedProcess([], 1, 'UI hierchary dumped to: /tmp/ui.xml', '')
+        with patch.object(module.subprocess, 'run', return_value=result):
+            self.assertIn('dumped to:', module.Device('adb', 'test').shell('uiautomator', 'dump', '/tmp/ui.xml'))
+
     def test_fill_dismisses_keyboard_before_verifying_text(self):
         device = module.Device('adb', 'test')
         node = module.ET.Element('node', {'text': '', 'bounds': '[0,0][100,100]'})
@@ -358,7 +363,7 @@ User UserInfo{10:Work:30}:
         with patch.object(device, 'shell', side_effect=[error, '', error, '', error, '', 'ok', '']), \
                 patch.object(device, 'run', return_value='<hierarchy><node text="Agent" /></hierarchy>'), \
                 patch.object(device, 'scroll') as scroll, \
-                patch.object(module.time, 'sleep'):
+                patch.object(module.time, 'sleep'), patch.object(device, 'recover_agent_focus'):
             self.assertEqual(device.nodes()[0].get('text'), 'Agent')
             scroll.assert_not_called()
 
@@ -367,7 +372,7 @@ User UserInfo{10:Work:30}:
         xml = '<hierarchy><node text="Agent" /></hierarchy>'
         with patch.object(device, 'shell', return_value=''), \
                 patch.object(device, 'run', side_effect=['', xml]) as run, \
-                patch.object(module.time, 'sleep'):
+                patch.object(module.time, 'sleep'), patch.object(device, 'recover_agent_focus'):
             self.assertEqual(device.nodes()[0].get('text'), 'Agent')
             self.assertEqual(run.call_count, 2)
 
@@ -398,6 +403,87 @@ User UserInfo{10:Work:30}:
             with self.assertRaisesRegex(ValueError, 'chua xac nhan'):
                 device.grant_special_access()
 
+    def test_oppo_appops_restriction_opens_settings_and_verifies_manual_grant(self):
+        device = module.Device('adb', 'test')
+        action = 'android.settings.USAGE_ACCESS_SETTINGS'
+        with patch.object(device, 'shell', side_effect=[
+            ValueError('uid 2000 does not have android.permission.MANAGE_APP_OPS_MODES'),
+            'No operations.',
+            'Status: ok',
+            'GET_USAGE_STATS: allow',
+        ]) as shell, patch.object(module, 'ask', return_value='r'), patch('builtins.print'):
+            device.grant_appop('0', 'GET_USAGE_STATS', 'Usage Access', action)
+        shell.assert_any_call('am', 'start', '-W', '--user', '0', '-a', action, '-d',
+                              'package:' + module.PACKAGE)
+
+
+class FocusRecoveryTests(unittest.TestCase):
+    def test_agent_keyboard_is_dismissed_before_focus_move(self):
+        device = module.Device('adb', 'test')
+        focus = 'mCurrentFocus=Window{abc u0 com.mdmesh.agent/com.mdmesh.agent.MainActivity}'
+        with patch.object(device, 'shell', side_effect=[focus, 'mInputShown=true', '', '']) as shell:
+            device.recover_agent_focus()
+        self.assertEqual(shell.call_args_list[-2].args, ('input', 'keyevent', 'KEYCODE_BACK'))
+        self.assertEqual(shell.call_args_list[-1].args, ('input', 'keyevent', 'KEYCODE_TAB'))
+
+    def test_other_window_receives_no_keys(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', return_value='mCurrentFocus=Window{abc u0 com.android.settings/.Settings}') as shell:
+            device.recover_agent_focus()
+        self.assertEqual(shell.call_count, 1)
+
+
+class EnrollmentKeyboardTests(unittest.TestCase):
+    latin = 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME'
+    original = 'com.example.vietnamese/.Keyboard'
+
+    def test_switches_and_restores_original_keyboard(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=[
+                '0', self.original, self.latin, '', self.latin, '', self.original]) as shell, patch('builtins.print'):
+            with device.enrollment_keyboard():
+                self.assertEqual(shell.call_args_list[-2].args, ('ime', 'set', self.latin))
+        self.assertIn(unittest.mock.call('ime', 'set', self.original), shell.call_args_list)
+
+    def test_restores_keyboard_when_input_fails(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=[
+                '0', self.original, self.latin, '', self.latin, '', self.original]) as shell, patch('builtins.print'):
+            with self.assertRaisesRegex(ValueError, 'input failed'):
+                with device.enrollment_keyboard():
+                    raise ValueError('input failed')
+        self.assertIn(unittest.mock.call('ime', 'set', self.original), shell.call_args_list)
+
+    def test_existing_latin_keyboard_is_unchanged(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=['0', self.latin]) as shell:
+            with device.enrollment_keyboard():
+                pass
+        self.assertFalse(any(c.args[0] == 'ime' for c in shell.call_args_list))
+
+    def test_restricted_ime_list_keeps_current_keyboard(self):
+        device = module.Device('adb', 'test')
+        denied = ValueError('uid 2000 does not have android.permission.WRITE_SECURE_SETTINGS')
+        with patch.object(device, 'shell', side_effect=['0', self.original, denied]) as shell:
+            with device.enrollment_keyboard():
+                pass
+        self.assertFalse(any(c.args[:2] == ('ime', 'set') for c in shell.call_args_list))
+
+    def test_no_alternative_does_not_install_or_change_keyboard(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=['0', self.original, self.original]) as shell:
+            with device.enrollment_keyboard():
+                pass
+        self.assertEqual(shell.call_count, 3)
+
+    def test_unconfirmed_switch_stops_and_restores(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=[
+                '0', self.original, self.latin, '', self.original, '', self.original]), patch('builtins.print'):
+            with self.assertRaisesRegex(ValueError, 'chuyen ban phim'):
+                with device.enrollment_keyboard():
+                    self.fail('Input must not run before keyboard switch is confirmed')
+
 
 class LocationAccessTests(unittest.TestCase):
     def grant_state(self, user='10', background=True):
@@ -410,7 +496,7 @@ class LocationAccessTests(unittest.TestCase):
     def test_current_user_gets_foreground_then_background_and_gps(self):
         device = module.Device('adb', 'test')
         with patch.object(device, 'shell', side_effect=[
-                '', '', '', self.grant_state(), '', 'true']) as shell, patch('builtins.print'):
+                '', '', '', '', self.grant_state(), '', 'true']) as shell, patch('builtins.print'):
             device.grant_location_access('10', 35)
         grants = [c.args for c in shell.call_args_list if c.args[:2] == ('pm', 'grant')]
         self.assertEqual([g[-1] for g in grants], ['android.permission.ACCESS_COARSE_LOCATION',
@@ -421,20 +507,42 @@ class LocationAccessTests(unittest.TestCase):
     def test_android_9_skips_background_permission_and_enables_legacy_location(self):
         device = module.Device('adb', 'test')
         with patch.object(device, 'shell', side_effect=[
-                '', '', self.grant_state(background=False), '', '3']) as shell, patch('builtins.print'):
+                '', '', '', self.grant_state(background=False), '', '3']) as shell, patch('builtins.print'):
             device.grant_location_access('10', 28)
         self.assertFalse(any('android.permission.ACCESS_BACKGROUND_LOCATION' in c.args for c in shell.call_args_list))
         self.assertIn(unittest.mock.call('settings', '--user', '10', 'put', 'secure', 'location_mode', '3'), shell.call_args_list)
 
     def test_another_users_grants_do_not_count(self):
         device = module.Device('adb', 'test')
-        with patch.object(device, 'shell', side_effect=['', '', '', self.grant_state('0')]):
+        with patch.object(device, 'shell', side_effect=['', '', '', '', self.grant_state('0')]):
             with self.assertRaisesRegex(ValueError, 'chua xac nhan quyen vi tri'):
                 device.grant_location_access('10', 35)
 
+    def test_policy_fixed_granted_permissions_skip_pm_grant(self):
+        device = module.Device('adb', 'test')
+        state = self.grant_state(background=False).replace('flags=[]', 'flags=[ POLICY_FIXED ]')
+        with patch.object(device, 'shell', side_effect=[state, state, '', '3']) as shell, patch('builtins.print'):
+            device.grant_location_access('10', 28)
+        self.assertFalse(any(c.args[:2] == ('pm', 'grant') for c in shell.call_args_list))
+
+    def test_owner_grant_race_is_verified(self):
+        device = module.Device('adb', 'test')
+        state = self.grant_state(background=False)
+        with patch.object(device, 'shell', side_effect=[
+                '', ValueError('Cannot grant policy fixed permission'), state, state, '', '3']), patch('builtins.print'):
+            device.grant_location_access('10', 28)
+
+    def test_policy_fixed_denied_permission_still_fails(self):
+        device = module.Device('adb', 'test')
+        denied = self.grant_state(background=False).replace('granted=true', 'granted=false')
+        with patch.object(device, 'shell', side_effect=[
+                denied, ValueError('Cannot grant policy fixed permission'), denied]):
+            with self.assertRaisesRegex(ValueError, 'policy fixed'):
+                device.grant_location_access('10', 28)
+
     def test_location_switch_must_be_verified(self):
         device = module.Device('adb', 'test')
-        with patch.object(device, 'shell', side_effect=['', '', '', self.grant_state(), '', 'false']):
+        with patch.object(device, 'shell', side_effect=['', '', '', '', self.grant_state(), '', 'false']):
             with self.assertRaisesRegex(ValueError, 'dich vu vi tri/GPS'):
                 device.grant_location_access('10', 35)
 
@@ -491,6 +599,40 @@ class DeviceNameTests(unittest.TestCase):
 
 
 class ExistingEnrollmentTests(unittest.TestCase):
+    def test_reenrollment_requires_both_explicit_missing_responses(self):
+        state = {'kind': 'existing', 'deviceId': 'old-id', 'server': 'https://mdm.example'}
+        client = Mock()
+        client.request.side_effect = [
+            module.release.ApiError('error.notfound.device'),
+            module.release.ApiError('error.agent.device.unknown'),
+        ]
+        module.require_missing_registration(client, state, state['server'])
+        self.assertEqual(client.request.call_count, 2)
+
+    def test_reenrollment_blocks_existing_device_and_propagates_permission_errors(self):
+        state = {'kind': 'existing', 'deviceId': 'old-id', 'server': 'https://mdm.example'}
+        client = Mock()
+        client.request.return_value = {'number': 'old-id'}
+        with self.assertRaisesRegex(ValueError, 'Server van nhan dien'):
+            module.require_missing_registration(client, state, state['server'])
+        client.request.side_effect = [
+            module.release.ApiError('error.notfound.device'),
+            module.release.ApiError('permission.denied'),
+        ]
+        with self.assertRaises(module.release.ApiError):
+            module.require_missing_registration(client, state, state['server'])
+
+    def test_reenrollment_waits_for_replacement_identity(self):
+        server = 'https://mdm.example'
+        previous = {'kind': 'existing', 'deviceId': 'old-id', 'server': server}
+        replacement = {**previous, 'deviceId': 'new-id'}
+        device, client = Mock(), Mock()
+        device.enrollment_state.side_effect = [previous, replacement]
+        client.request.return_value = {'id': 1, 'number': 'new-id'}
+        with patch.object(module.time, 'sleep'):
+            self.assertEqual(module.wait_for_registration(device, client, server, previous_id='old-id'), replacement)
+        client.request.assert_called_once_with('private/devices/number/new-id')
+
     def test_registration_succeeds_without_checkin_or_success_label(self):
         from unittest.mock import Mock
         device, client = Mock(), Mock()
@@ -525,6 +667,7 @@ class ExistingEnrollmentTests(unittest.TestCase):
     def test_existing_main_flow_does_not_mint_or_fill_another_token(self):
         from unittest.mock import Mock
         device, client = Mock(), Mock()
+        device.enrollment_keyboard.return_value = module.contextmanager(lambda: (yield))()
         device.serial = 'test-device'
         device.run.return_value = 'Success'
         device.is_owner.return_value = True

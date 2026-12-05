@@ -45,7 +45,11 @@ class EnrollmentManager @Inject constructor(
         }
     }
 
-    private suspend fun enroll(): String {
+    internal suspend fun reenroll(token: String): String = mutex.withLock {
+        enroll(token)
+    }
+
+    private suspend fun enroll(replacementToken: String? = null): String {
         // Check before reading or posting the single-use token. Provisioning receivers and
         // WorkManager may start concurrently with the compliance UI; neither may bypass the
         // mandatory device-side setup step.
@@ -53,7 +57,7 @@ class EnrollmentManager @Inject constructor(
             throw EnrollmentException("usage_access_required")
         }
 
-        val token = tokenProvider.token()?.takeIf { it.isNotBlank() }
+        val token = (replacementToken ?: tokenProvider.token())?.takeIf { it.isNotBlank() }
             ?: throw EnrollmentException("no enrollment token available")
 
         // deviceId is unknown pre-enrollment; the server ignores it and issues one.

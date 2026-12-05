@@ -40,6 +40,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError('Server redirected the request. Use its final base URL.')
 
 
+class ApiError(ValueError):
+    def __init__(self, code):
+        super().__init__('MDMesh rejected the request. Check credentials, permissions and APK validity.')
+        self.code = code
+
+
 class Client:
     def __init__(self, base):
         self.base = base.rstrip('/')
@@ -52,7 +58,7 @@ class Client:
         with self.opener.open(req, timeout=180) as response:
             result = json.load(response)
         if not isinstance(result, dict) or result.get('status') != 'OK':
-            raise ValueError('MDMesh rejected the request. Check credentials, permissions and APK validity.')
+            raise ApiError(result.get('message') if isinstance(result, dict) else None)
         return result.get('data')
 
 
