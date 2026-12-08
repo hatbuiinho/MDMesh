@@ -446,26 +446,55 @@ class Device:
         for permission in permissions:
             if permission not in granted:
                 raise ValueError(f'Android chua xac nhan quyen vi tri {permission} da duoc cap.')
-        if sdk >= 30:
-            try:
-                self.shell('cmd', 'location', 'set-location-enabled', 'true', '--user', user)
-            except ValueError as error:
-                if 'WRITE_SECURE_SETTINGS' not in str(error):
-                    raise
-                while self.shell('cmd', 'location', 'is-location-enabled', '--user', user).strip() != 'true':
-                    self.shell('am', 'start', '-W', '--user', user, '-a', 'android.settings.LOCATION_SOURCE_SETTINGS')
-                    print('Android chan ADB bat GPS. Hay bat Vi tri tren dien thoai.', flush=True)
-                    if ask('Nhan Enter de kiem tra GPS, q de dung', 'r').lower() == 'q':
-                        raise ValueError('Da dung truoc khi xac minh dich vu vi tri/GPS.')
-            enabled = self.shell('cmd', 'location', 'is-location-enabled', '--user', user).strip()
-            if enabled != 'true':
-                raise ValueError('Android chua xac nhan da bat dich vu vi tri/GPS.')
-        else:
-            self.shell('settings', '--user', user, 'put', 'secure', 'location_mode', '3')
-            enabled = self.shell('settings', '--user', user, 'get', 'secure', 'location_mode').strip()
-            if enabled != '3':
-                raise ValueError('Android chua xac nhan da bat dich vu vi tri/GPS.')
+        self.enable_location(user, sdk)
         print('Da cap va xac minh: vi tri chinh xac, vi tri nen (Android 10+) va bat GPS.', flush=True)
+
+    def enable_location(self, user, sdk):
+        def read_location_mode():
+            return self.shell('settings', '--user', user, 'get', 'secure', 'location_mode').strip()
+
+        def read_location_command():
+            try:
+                state = self.shell('cmd', 'location', 'is-location-enabled', '--user', user).strip()
+            except ValueError as error:
+                if 'unknown command' not in str(error).lower():
+                    raise
+                state = ''
+            if state in ('true', 'false'):
+                return state == 'true'
+            # Some Android builds expose the setter but omit the status command.
+            return read_location_mode() in ('1', '3')
+
+        def enable_location_command():
+            result = self.shell('cmd', 'location', 'set-location-enabled', 'true', '--user', user)
+            if 'unknown command' in result.lower():
+                raise ValueError(result.strip())
+
+        def write_location_mode():
+            self.shell('settings', '--user', user, 'put', 'secure', 'location_mode', '3')
+
+        write_enabled = enable_location_command if sdk >= 30 else write_location_mode
+        read_enabled = read_location_command if sdk >= 30 else lambda: read_location_mode() == '3'
+        try:
+            try:
+                write_enabled()
+            except ValueError as error:
+                if sdk < 30 or 'unknown command' not in str(error).lower():
+                    raise
+                read_enabled = lambda: read_location_mode() in ('1', '3')
+                if not read_enabled():
+                    write_location_mode()
+        except ValueError as error:
+            if 'WRITE_SECURE_SETTINGS' not in str(error):
+                raise
+            while not read_enabled():
+                self.shell('am', 'start', '-W', '--user', user, '-a', 'android.settings.LOCATION_SOURCE_SETTINGS')
+                print('Android chan ADB bat GPS. Hay bat Vi tri tren dien thoai.', flush=True)
+                if ask('Nhan Enter de kiem tra GPS, q de dung', 'r').lower() == 'q':
+                    raise ValueError('Da dung truoc khi xac minh dich vu vi tri/GPS.')
+            return
+        if not read_enabled():
+            raise ValueError('Android chua xac nhan da bat dich vu vi tri/GPS.')
 
     def nodes(self):
         # Immediately after opening an Activity Android may still be replacing

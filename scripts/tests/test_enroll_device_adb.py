@@ -540,6 +540,33 @@ class LocationAccessTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'policy fixed'):
                 device.grant_location_access('10', 28)
 
+    def test_unknown_location_query_checks_secure_setting_for_current_user(self):
+        device = module.Device('adb', 'test')
+        for unsupported in (ValueError('Unknown command: is-location-enabled'),
+                            'Unknown command: is-location-enabled'):
+            with self.subTest(unsupported=unsupported), patch.object(
+                    device, 'shell', side_effect=['', unsupported, '3']) as shell:
+                device.enable_location('10', 30)
+            shell.assert_called_with('settings', '--user', '10', 'get', 'secure', 'location_mode')
+
+    def test_unknown_location_commands_use_legacy_switch(self):
+        device = module.Device('adb', 'test')
+        with patch.object(device, 'shell', side_effect=[
+                ValueError('Unknown command: set-location-enabled'), '0', '', '3']) as shell:
+            device.enable_location('10', 30)
+        self.assertIn(unittest.mock.call('settings', '--user', '10', 'put', 'secure', 'location_mode', '3'),
+                      shell.call_args_list)
+
+    def test_manual_location_switch_works_without_status_command(self):
+        device = module.Device('adb', 'test')
+        missing_query = ValueError('Unknown command: is-location-enabled')
+        with patch.object(device, 'shell', side_effect=[
+                ValueError('WRITE_SECURE_SETTINGS'), missing_query, '0', '', missing_query, '3']) as shell, \
+                patch.object(module, 'ask', return_value='r'), patch('builtins.print'):
+            device.enable_location('10', 30)
+        self.assertIn(unittest.mock.call('am', 'start', '-W', '--user', '10', '-a',
+                                         'android.settings.LOCATION_SOURCE_SETTINGS'), shell.call_args_list)
+
     def test_location_switch_must_be_verified(self):
         device = module.Device('adb', 'test')
         with patch.object(device, 'shell', side_effect=['', '', '', '', self.grant_state(), '', 'false']):
