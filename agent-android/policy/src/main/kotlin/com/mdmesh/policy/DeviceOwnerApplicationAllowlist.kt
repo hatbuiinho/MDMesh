@@ -7,8 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 
 /**
- * Reversible app allowlist for dedicated devices. It manages only launcher-visible packages and
- * remembers ownership of each hide operation, so disabling/changing the policy never unhides an app
+ * Reversible application restrictions for dedicated devices. Allowlist mode manages launcher-visible
+ * apps; blocklist mode manages selected installed apps. It remembers ownership of each hide operation, so disabling/changing the policy never unhides an app
  * hidden by the OEM, another administrator, or the user.
  */
 class DeviceOwnerApplicationAllowlist(
@@ -20,7 +20,11 @@ class DeviceOwnerApplicationAllowlist(
     private val prefs = context.getSharedPreferences("mdm_app_allowlist", Context.MODE_PRIVATE)
 
     @Synchronized
-    override fun apply(enabled: Boolean, allowedPackages: Set<String>): ApplicationAllowlistResult {
+    override fun apply(enabled: Boolean, allowedPackages: Set<String>): ApplicationAllowlistResult =
+        apply(enabled, allowedPackages, null)
+
+    @Synchronized
+    override fun apply(enabled: Boolean, allowedPackages: Set<String>, blockedPackages: Set<String>?): ApplicationAllowlistResult {
         if (!dpm.isDeviceOwnerApp(context.packageName)) return ApplicationAllowlistResult(false)
 
         val managed = prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty().toMutableSet()
@@ -33,17 +37,17 @@ class DeviceOwnerApplicationAllowlist(
         // Older agents could forget ownership when Android rejected an unhide operation. While the
         // policy is off, recover every package hidden by this device owner so those devices converge
         // instead of remaining permanently hidden after the switch is cleared.
-        if (!enabled) managed.addAll(hiddenByThisAdminPackages())
+        if (!enabled && blockedPackages == null) managed.addAll(hiddenByThisAdminPackages())
         // The pure planner deliberately retains packages already hidden by MDMesh because hidden
         // apps disappear from launcher queries. Prune packages that really no longer exist, and
         // discard stale ownership if another actor has made a managed package visible again. The
         // latter is important: otherwise the planner retains the package forever and never re-hides it.
         managed.removeAll { !isInstalled(it) }
         suspended.removeAll { !isInstalled(it) }
-        if (enabled) managed.removeAll { pkg ->
+        if (enabled || blockedPackages != null) managed.removeAll { pkg ->
             !runCatching { dpm.isApplicationHidden(admin, pkg) }.getOrDefault(false)
         }
-        val launchable = launchablePackages()
+        val launchable = launchablePackages() + blockedPackages.orEmpty().filter(::isInstalled)
         val protected = protectedPackages()
         val plan = ApplicationAllowlistPlanner.plan(
             enabled = enabled,
@@ -51,9 +55,12 @@ class DeviceOwnerApplicationAllowlist(
             allowedPackages = allowedPackages,
             protectedPackages = protected,
             managedHiddenPackages = managed,
+            blockedPackages = blockedPackages,
         )
         val skipped = linkedMapOf<String, String>()
-        val desiredSuspended = if (enabled) {
+        val desiredSuspended = if (blockedPackages != null) {
+            (launchable + managed + suspended).intersect(blockedPackages) - protected
+        } else if (enabled) {
             (launchable + managed + suspended) - allowedPackages - protected
         } else {
             emptySet()
@@ -91,7 +98,7 @@ class DeviceOwnerApplicationAllowlist(
         }
 
         var hidden = 0
-        for (pkg in (desiredSuspended - suspended).sorted()) {
+        for (pkg in desiredSuspended.sorted()) {
             // Respect suspension owned by another policy/admin; do not claim it for restoration.
             if (suspensionManager.setReason(pkg, SuspensionReason.APPLICATION_ALLOWLIST, true)) {
                 suspended.add(pkg)
@@ -118,8 +125,8 @@ class DeviceOwnerApplicationAllowlist(
         // Verify the converged state instead of trusting the mutator's return value or our cached
         // ownership. A successful config revision must mean every launcher-visible disallowed app
         // is actually hidden and every package being restored is actually visible.
-        if (enabled) {
-            val expectedHidden = (launchable + managed + suspended) - allowedPackages - protected
+        if (enabled || blockedPackages != null) {
+            val expectedHidden = desiredSuspended
             for (pkg in expectedHidden.sorted()) {
                 val actuallyHidden = runCatching { dpm.isApplicationHidden(admin, pkg) }.getOrDefault(false)
                 if (!actuallyHidden) skipped.putIfAbsent(pkg, "Package remains visible after enforcement")
@@ -140,6 +147,14 @@ class DeviceOwnerApplicationAllowlist(
         enabled: Boolean,
         allowedPackages: Set<String>,
         packageName: String,
+    ): ApplicationAllowlistResult = applyPackage(enabled, allowedPackages, packageName, null)
+
+    @Synchronized
+    override fun applyPackage(
+        enabled: Boolean,
+        allowedPackages: Set<String>,
+        packageName: String,
+        blockedPackages: Set<String>?,
     ): ApplicationAllowlistResult {
         if (!dpm.isDeviceOwnerApp(context.packageName)) return ApplicationAllowlistResult(false)
         // Do not gate the PACKAGE_ADDED fast path on launcher discovery. PackageManager may not
@@ -151,6 +166,7 @@ class DeviceOwnerApplicationAllowlist(
                 packageName,
                 allowedPackages,
                 protectedPackages(),
+                blockedPackages,
             )) return ApplicationAllowlistResult(true)
 
         val managed = prefs.getStringSet(KEY_HIDDEN, emptySet()).orEmpty().toMutableSet()

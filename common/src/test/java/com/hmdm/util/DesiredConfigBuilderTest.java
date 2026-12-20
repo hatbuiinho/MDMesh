@@ -122,6 +122,24 @@ public class DesiredConfigBuilderTest {
     }
 
     @Test
+    public void blocklist_is_explicit_sorted_and_requires_compatible_agent() {
+        Configuration c = kioskConfig();
+        c.setAppBlocklist(true);
+        c.setAppBlocklistPackages("com.example.z, com.example.a\ncom.example.z");
+        DesiredConfig d = DesiredConfigBuilder.build(c, Collections.emptyList());
+        assertFalse(d.getApplications().isEnforceAllowlist());
+        assertEquals(Arrays.asList("com.example.a", "com.example.z"), d.getApplications().getBlockedPackages());
+        assertEquals("device.configApply&app.appBlocklist", DesiredConfigBuilder.requiredCapability(d));
+        assertTrue(DesiredConfigBuilder.toPayloadJson(d).contains("blockedPackages"));
+        c.setAppBlocklist(false);
+        DesiredConfig disabled = DesiredConfigBuilder.build(c, Collections.emptyList());
+        assertNull(disabled.getApplications().getBlockedPackages());
+        assertFalse(DesiredConfigBuilder.toPayloadJson(disabled).contains("blockedPackages"));
+        assertEquals(DesiredConfigBuilder.CAPABILITY, DesiredConfigBuilder.requiredCapability(disabled));
+        assertNotEquals(d.getRevision(), disabled.getRevision());
+    }
+
+    @Test
     public void disabled_app_allowlist_keeps_base_config_capability() {
         DesiredConfig d = DesiredConfigBuilder.build(kioskConfig(), Collections.emptyList());
         assertFalse(d.getApplications().isEnforceAllowlist());

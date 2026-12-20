@@ -36,6 +36,7 @@ public final class DesiredConfigBuilder {
     public static final String COMMAND_TYPE = "config.apply";
     public static final String CAPABILITY = "device.configApply";
     public static final String APP_ALLOWLIST_CAPABILITY = "app.appAllowlist";
+    public static final String APP_BLOCKLIST_CAPABILITY = "app.appBlocklist";
     public static final String APP_USAGE_CAPABILITY = "app.usageLimit";
     public static final String WEB_ACCESS_CAPABILITY = "device.webFilter";
     public static final String POLICY_PREFIX = "policies.";
@@ -102,7 +103,17 @@ public final class DesiredConfigBuilder {
             }
         }
         DesiredApplications desired = new DesiredApplications();
-        desired.setEnforceAllowlist(cfg.isAppAllowlist());
+        if (cfg.isAppBlocklist()) {
+            Set<String> blocked = new TreeSet<>();
+            if (cfg.getAppBlocklistPackages() != null) {
+                for (String value : cfg.getAppBlocklistPackages().split("[,\\s]+")) {
+                    String pkg = value.trim();
+                    if (!pkg.isEmpty()) blocked.add(pkg);
+                }
+            }
+            desired.setBlockedPackages(new ArrayList<>(blocked));
+        }
+        desired.setEnforceAllowlist(cfg.isAppAllowlist() && !cfg.isAppBlocklist());
         desired.setAllowedPackages(new ArrayList<String>(allowed));
         return desired;
     }
@@ -210,6 +221,9 @@ public final class DesiredConfigBuilder {
         required.add(CAPABILITY);
         if (doc != null && doc.getApplications() != null && doc.getApplications().isEnforceAllowlist()) {
             required.add(APP_ALLOWLIST_CAPABILITY);
+        }
+        if (doc != null && doc.getApplications() != null && doc.getApplications().getBlockedPackages() != null) {
+            required.add(APP_BLOCKLIST_CAPABILITY);
         }
         if (doc != null && doc.getAppUsage() != null) required.add(APP_USAGE_CAPABILITY);
         if (doc != null && doc.getAppUsage() != null && doc.getAppUsage().getSchedules() != null && !doc.getAppUsage().getSchedules().isEmpty()) required.add("app.restSchedule");

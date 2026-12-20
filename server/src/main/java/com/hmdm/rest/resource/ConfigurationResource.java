@@ -178,6 +178,9 @@ public class ConfigurationResource {
             return Response.PERMISSION_DENIED();
         }
         try {
+            if (configuration.isAppAllowlist() && configuration.isAppBlocklist()) {
+                return Response.ERROR("Only one app access policy may be active");
+            }
             Configuration dbConfiguration = this.configurationDAO.getConfigurationByName(configuration.getName());
             final Integer id = configuration.getId();
             if (dbConfiguration != null && !dbConfiguration.getId().equals(id)) {

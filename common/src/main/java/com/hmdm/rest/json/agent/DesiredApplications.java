@@ -15,4 +15,6 @@ import java.util.List;
 public class DesiredApplications {
     private boolean enforceAllowlist;
     private List<String> allowedPackages;
+    /** Present (including an empty list) only when selective blocking is enabled. */
+    private List<String> blockedPackages;
 }

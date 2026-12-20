@@ -36,6 +36,7 @@ class PackageEventReceiver : BroadcastReceiver() {
                             apps.enforceAllowlist,
                             apps.allowedPackages.toSet(),
                             pkg,
+                            apps.blockedPackages?.toSet(),
                         )
                         if (!result.supported || result.skipped.isNotEmpty()) {
                             Log.w(TAG, "allowlist enforcement incomplete for $pkg: $result")

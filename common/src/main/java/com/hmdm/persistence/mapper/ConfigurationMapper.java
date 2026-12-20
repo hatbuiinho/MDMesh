@@ -114,6 +114,7 @@ public interface ConfigurationMapper {
             "kioskMode=#{kioskMode}, " +
             "appAllowlist=#{appAllowlist}, " +
             "appAllowlistPackages=#{appAllowlistPackages}, " +
+            "appBlocklist=#{appBlocklist}, appBlocklistPackages=#{appBlocklistPackages}, " +
             "webAccessMode=#{webAccessMode}, " +
             "webAccessDomains=#{webAccessDomains}, " +
             "webAccessScope=#{webAccessScope}, " +

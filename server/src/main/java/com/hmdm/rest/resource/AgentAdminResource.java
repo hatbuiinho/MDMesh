@@ -344,11 +344,12 @@ public class AgentAdminResource {
 
         ConfigStatusView v = new ConfigStatusView();
         v.setConfigurationId(device.getConfigurationId());
-        v.setCurrentRevision(configReconciler.currentRevision(device));
+        com.hmdm.rest.json.agent.DesiredConfig desired = configReconciler.currentDocument(device);
+        v.setCurrentRevision(desired == null ? null : desired.getRevision());
         DeviceState state = commandDAO.getState(deviceId);
         if (state != null) { v.setAppliedRevision(state.getAppliedConfigRevision()); v.setAppliedAt(state.getAppliedConfigAt()); }
         Set<String> tokens = AgentCapabilityTokens.flatten(commandDAO.getDeviceCapabilities(deviceId));
-        boolean supported = AgentCapabilityTokens.isAllowed(DesiredConfigBuilder.CAPABILITY, tokens);
+        boolean supported = AgentCapabilityTokens.isAllowed(DesiredConfigBuilder.requiredCapability(desired), tokens);
         v.setSupported(supported);
         v.setInSync(v.getCurrentRevision() != null && v.getCurrentRevision().equals(v.getAppliedRevision()));
         ConfigStatusView.LastCommand last = ConfigStatusView.LastCommand.from(
@@ -381,6 +382,7 @@ public class AgentAdminResource {
             ConfigSyncSummary s = out.computeIfAbsent(cfgId, id -> { ConfigSyncSummary x = new ConfigSyncSummary(); x.setConfigurationId(id); return x; });
             s.setTotal(s.getTotal() + 1);
             String current = null;
+            String requiredCapability = DesiredConfigBuilder.CAPABILITY;
             try {
                 // app-usage policy/overrides are device-specific, so two devices on the same
                 // configuration can legitimately have different desired revisions.
@@ -388,7 +390,9 @@ public class AgentAdminResource {
                 probe.setNumber(row.getDeviceNumber());
                 probe.setConfigurationId(cfgId);
                 probe.setCustomerId(customerId.get());
-                current = configReconciler.currentRevision(probe);
+                com.hmdm.rest.json.agent.DesiredConfig desired = configReconciler.currentDocument(probe);
+                current = desired == null ? null : desired.getRevision();
+                requiredCapability = DesiredConfigBuilder.requiredCapability(desired);
             } catch (Exception e) {
                 // Device totals remain useful even when one malformed desired state cannot produce
                 // a revision. Do not fail the whole configuration summary.
@@ -396,7 +400,7 @@ public class AgentAdminResource {
                         row.getDeviceNumber(), cfgId, e);
             }
             Set<String> tokens = AgentCapabilityTokens.flatten(row.getCapabilitiesJson());
-            boolean supported = AgentCapabilityTokens.isAllowed(DesiredConfigBuilder.CAPABILITY, tokens);
+            boolean supported = AgentCapabilityTokens.isAllowed(requiredCapability, tokens);
             if (!supported) {
                 s.setUnsupported(s.getUnsupported() + 1);
             } else if (row.getAppliedConfigRevision() == null) {

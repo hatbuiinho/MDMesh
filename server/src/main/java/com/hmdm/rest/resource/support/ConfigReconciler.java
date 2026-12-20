@@ -78,7 +78,12 @@ public class ConfigReconciler {
             String requiredCapability = DesiredConfigBuilder.requiredCapability(doc);
             // Never let an old config.apply-capable agent acknowledge a revision containing any
             // policy it silently ignores. Require every feature used by this document.
-            if (!AgentCapabilityTokens.isAllowed(requiredCapability, deviceTokens)) return false;
+            if (!AgentCapabilityTokens.isAllowed(requiredCapability, deviceTokens)) {
+                if (doc.getApplications() != null && doc.getApplications().getBlockedPackages() != null) {
+                    commandDAO.cancelSupersededConfigApply(device.getNumber(), DesiredConfigBuilder.toPayloadJson(doc), now);
+                }
+                return false;
+            }
             // Steady state (device already applied this revision) must cost only the config + apps
             // selects: skip the command-queue lookups entirely. decide() would return NOOP anyway.
             if (doc.getRevision().equals(appliedRevision)) return false;

@@ -432,6 +432,7 @@ function ConfigEditor({
 
   const set = (key: string, value: unknown) => setDraft((d) => ({ ...d, [key]: value }));
 
+  const accessMode = draft.appBlocklist ? 'BLOCKLIST' : draft.appAllowlist ? 'ALLOWLIST' : 'OFF';
   const allowed: ConfigApp[] = (draft.applications as ConfigApp[] | undefined) ?? [];
   const allowedIds = useMemo(() => new Set(allowed.map((a) => a.id)), [allowed]);
 
@@ -471,9 +472,18 @@ function ConfigEditor({
       toast.push('err', 'Still loading', 'The assigned apps are still loading — try again in a moment.');
       return;
     }
+    if (accessMode === 'BLOCKLIST' && draft.kioskMode && draft.mainAppId != null) {
+      const main = allowed.find((app) => app.usedVersionId === draft.mainAppId);
+      if (main?.pkg && webFilterPackages(draft.appBlocklistPackages).includes(main.pkg)) {
+        setActiveSection(APP_MANAGEMENT);
+        selectAppTab('App access');
+        toast.push('err', 'Kiosk app is blocked', 'Remove the main kiosk app from the blocklist before saving.');
+        return;
+      }
+    }
     const hasAssignedAllowedApp = allowed.some((a) => (a.action ?? 1) === 1 && a.pkg?.trim());
     const hasAdditionalAllowedPackage = Boolean(String(draft.appAllowlistPackages ?? '').trim());
-    if (draft.appAllowlist && !hasAssignedAllowedApp && !hasAdditionalAllowedPackage) {
+    if (accessMode === 'ALLOWLIST' && !hasAssignedAllowedApp && !hasAdditionalAllowedPackage) {
       toast.push('err', 'Allowed app required', 'Add an app with the Install action or select an additional allowed app before enabling the app allowlist.');
       return;
     }
@@ -616,13 +626,32 @@ function ConfigEditor({
         <div hidden={appTab !== 'App access'}>
           <section className="panel cfg-panel">
             <h3 className="cfg-sec-h">App access policy</h3>
-            {PRIMARY_FIELDS.filter((f) => f.group === 'Apps' && f.key !== 'mainAppId').map((f) => (
+            <div className="cfg-field">
+              <div className="cfg-field-label">
+                <label htmlFor="app-access-mode">Access mode</label>
+                <span className="cfg-field-help">Choose which apps devices are allowed to use. The Agent and essential system apps stay available.</span>
+              </div>
+              <div className="cfg-field-ctl">
+                <select id="app-access-mode" className="sel" value={accessMode} disabled={readOnly}
+                  onChange={(e) => {
+                    const mode = e.target.value;
+                    setDraft((current) => ({ ...current, appAllowlist: mode === 'ALLOWLIST', appBlocklist: mode === 'BLOCKLIST' }));
+                  }}>
+                  <option value="OFF">Unrestricted</option>
+                  <option value="BLOCKLIST">Block selected apps</option>
+                  <option value="ALLOWLIST">Allow only selected apps</option>
+                </select>
+              </div>
+            </div>
+            {accessMode === 'BLOCKLIST' && <p className="note">Only selected installed apps are hidden and suspended. Requires a Device Owner Agent with app.appBlocklist support.</p>}
+            {accessMode === 'ALLOWLIST' && <p className="note">Apps assigned with the Install action and additional allowed apps can be used.</p>}
+            {PRIMARY_FIELDS.filter((f) => (accessMode === 'ALLOWLIST' && f.key === 'appAllowlistPackages') || (accessMode === 'BLOCKLIST' && f.key === 'appBlocklistPackages')).map((f) => (
               <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />
             ))}
           </section>
           <section className="panel cfg-panel">
             <div className="app-management-section-head">
-              <div><h3 className="cfg-sec-h">Assigned apps <span className="muted">({allowed.length})</span></h3><p className="note">Install, hide icons or remove apps. Installed apps are included in the allowlist.</p></div>
+              <div><h3 className="cfg-sec-h">Assigned apps <span className="muted">({allowed.length})</span></h3><p className="note">Install, hide icons or remove apps. Installation is independent of access mode. In allowlist mode, apps with Install are allowed.</p></div>
               {!readOnly && <button className="btn btn-sm" disabled={!appsReady} onClick={() => setPickerOpen(true)}>Add apps</button>}
             </div>
             {allowed.length === 0 && <div className="cfg-empty">No apps assigned.</div>}
@@ -726,7 +755,7 @@ function Field({
   onChange: (v: unknown) => void;
 }) {
   return (
-    <div className={`cfg-field${def.key === 'appAllowlistPackages' || def.key === 'webAccessPackages' ? ' cfg-package-field' : ''}`}>
+    <div className={`cfg-field${['appAllowlistPackages', 'appBlocklistPackages', 'webAccessPackages'].includes(def.key) ? ' cfg-package-field' : ''}`}>
       <div className="cfg-field-label">
         <label>{def.label}</label>
         {def.enforced ? <span className="chip chip-enforced" title="Applied on devices by the MDMesh agent">Enforced</span> : null}
@@ -740,8 +769,8 @@ function Field({
 }
 
 function FieldControl({ def, value, apps, assigned, onLibraryAppAdded, disabled, onChange }: { def: FieldDef; value: unknown; apps: Application[]; assigned: ConfigApp[]; onLibraryAppAdded: (app: Application) => void; disabled?: boolean; onChange: (v: unknown) => void }) {
-  if (def.key === 'webAccessPackages' || def.key === 'appAllowlistPackages') {
-    return <WebFilterAppSelector apps={apps} onLibraryAppAdded={onLibraryAppAdded} value={value} disabled={disabled} onChange={onChange} title={def.key === 'appAllowlistPackages' ? 'Select additional allowed apps' : 'Select apps for web filter'} allowCustomPackage={def.key === 'appAllowlistPackages'} />;
+  if (['webAccessPackages', 'appAllowlistPackages', 'appBlocklistPackages'].includes(def.key)) {
+    return <WebFilterAppSelector apps={apps} onLibraryAppAdded={onLibraryAppAdded} value={value} disabled={disabled} onChange={onChange} title={def.key === 'appBlocklistPackages' ? 'Select apps to block' : def.key === 'appAllowlistPackages' ? 'Select additional allowed apps' : 'Select apps for web filter'} allowCustomPackage={def.key !== 'webAccessPackages'} />;
   }
   switch (def.type) {
     case 'switch':

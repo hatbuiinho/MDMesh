@@ -52,10 +52,15 @@ class ConfigApplier(
             }
         }
         applyKiosk(doc)?.let { outcomes["kiosk"] = it }
-        outcomes["applications.allowlist"] = applicationAllowlist.apply(
+        val appAccessOutcome = if (doc.applications.blockedPackages != null) "applications.blocklist" else "applications.allowlist"
+        outcomes[appAccessOutcome] = applicationAllowlist.apply(
             doc.applications.enforceAllowlist,
             doc.applications.allowedPackages.toSet(),
-        ).outcome(enforcementRequired = doc.applications.enforceAllowlist)
+            doc.applications.blockedPackages?.toSet(),
+        ).outcome(
+            enforcementRequired = doc.applications.enforceAllowlist || doc.applications.blockedPackages != null,
+            blocklist = doc.applications.blockedPackages != null,
+        )
         doc.location?.let { loc ->
             outcomes["location"] = runCatching { setLocationMode(loc.mode); ConfigOutcome.APPLIED }
                 .getOrElse { ConfigOutcome.failed(it.message ?: "location mode") }
@@ -101,7 +106,11 @@ class ConfigApplier(
             applicationAllowlist.apply(
                 apps.enforceAllowlist,
                 apps.allowedPackages.toSet(),
-            ).outcome(enforcementRequired = apps.enforceAllowlist)
+                apps.blockedPackages?.toSet(),
+            ).outcome(
+                enforcementRequired = apps.enforceAllowlist || apps.blockedPackages != null,
+                blocklist = apps.blockedPackages != null,
+            )
         }
     }
 

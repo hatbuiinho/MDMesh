@@ -4,6 +4,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ApplicationAllowlistPlannerTest {
+    @Test fun blocklistRestoresPreviouslyHiddenAppsAndBlocksOnlySelectedInstalledApps() {
+        val plan = ApplicationAllowlistPlanner.plan(
+            enabled = false,
+            launchablePackages = setOf("selected", "other", "agent"),
+            allowedPackages = emptySet(),
+            protectedPackages = setOf("agent"),
+            managedHiddenPackages = setOf("old", "stillSelected"),
+            blockedPackages = setOf("selected", "stillSelected", "agent", "notInstalled"),
+        )
+        assertEquals(setOf("selected"), plan.hide)
+        assertEquals(setOf("old"), plan.restore)
+        assertEquals(setOf("stillSelected"), plan.retainManaged)
+    }
+
+    @Test fun blocklistChecksNewlyInstalledPackagesWithoutBlockingOtherApps() {
+        assertEquals(true, ApplicationAllowlistPlanner.shouldHideNewPackage(false, "selected", emptySet(), emptySet(), setOf("selected")))
+        assertEquals(false, ApplicationAllowlistPlanner.shouldHideNewPackage(false, "other", emptySet(), emptySet(), setOf("selected")))
+        assertEquals(false, ApplicationAllowlistPlanner.shouldHideNewPackage(false, "selected", emptySet(), setOf("selected"), setOf("selected")))
+    }
+
     @Test fun newlyInstalledPackageIsDeniedWithoutWaitingForLauncherDiscovery() {
         assertEquals(true, ApplicationAllowlistPlanner.shouldHideNewPackage(
             true, "com.example.new", setOf("com.example.allowed"), setOf("com.mdmesh.agent"),

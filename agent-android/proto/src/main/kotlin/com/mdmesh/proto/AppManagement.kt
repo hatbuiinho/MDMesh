@@ -11,9 +11,10 @@ object AppManagement {
     /** Silent PackageInstaller install/upgrade as Device Owner (gates `app.install`). */
     const val SILENT_INSTALL = "silentInstall"
     const val APP_ALLOWLIST = "appAllowlist"
+    const val APP_BLOCKLIST = "appBlocklist"
     const val USAGE_LIMIT = "usageLimit"
     const val REST_SCHEDULE = "restSchedule"
 
     /** Keys (before the `app.` prefix) advertised in `capabilities.appManagement` when Device Owner. */
-    val DEVICE_OWNER_KEYS: List<String> = listOf(SILENT_INSTALL, APP_ALLOWLIST, USAGE_LIMIT, REST_SCHEDULE)
+    val DEVICE_OWNER_KEYS: List<String> = listOf(SILENT_INSTALL, APP_ALLOWLIST, APP_BLOCKLIST, USAGE_LIMIT, REST_SCHEDULE)
 }

@@ -73,6 +73,7 @@ data class AppUsageDailyReport(
 data class ConfigApplications(
     val enforceAllowlist: Boolean = false,
     val allowedPackages: List<String> = emptyList(),
+    val blockedPackages: List<String>? = null,
 )
 
 @Serializable

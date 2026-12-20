@@ -87,6 +87,7 @@ class CheckInCoordinator @Inject constructor(
                     applicationAllowlist.apply(
                         applications.enforceAllowlist,
                         applications.allowedPackages.toSet(),
+                        applications.blockedPackages?.toSet(),
                     )
                 }
             }

@@ -144,6 +144,8 @@ public class Configuration implements CustomerData, Serializable {
     private boolean appAllowlist;
     @ApiModelProperty("Additional package IDs allowed by the app allowlist, separated by commas or whitespace")
     private String appAllowlistPackages;
+    private boolean appBlocklist;
+    private String appBlocklistPackages;
     @ApiModelProperty("Web access policy: OFF, ALLOWLIST, or BLOCKLIST")
     private String webAccessMode = "OFF";
     @ApiModelProperty("Allowed or blocked domain names, separated by commas or whitespace")
@@ -439,6 +441,11 @@ public class Configuration implements CustomerData, Serializable {
     public void setAppAllowlistPackages(String appAllowlistPackages) {
         this.appAllowlistPackages = appAllowlistPackages;
     }
+
+    public boolean isAppBlocklist() { return appBlocklist; }
+    public void setAppBlocklist(boolean appBlocklist) { this.appBlocklist = appBlocklist; }
+    public String getAppBlocklistPackages() { return appBlocklistPackages; }
+    public void setAppBlocklistPackages(String appBlocklistPackages) { this.appBlocklistPackages = appBlocklistPackages; }
 
     public String getWebAccessMode() { return webAccessMode; }
     public void setWebAccessMode(String webAccessMode) { this.webAccessMode = webAccessMode; }
@@ -933,6 +940,8 @@ public class Configuration implements CustomerData, Serializable {
         copy.setKioskMode(isKioskMode());
         copy.setAppAllowlist(isAppAllowlist());
         copy.setAppAllowlistPackages(getAppAllowlistPackages());
+        copy.setAppBlocklist(isAppBlocklist());
+        copy.setAppBlocklistPackages(getAppBlocklistPackages());
         copy.setWebAccessMode(getWebAccessMode());
         copy.setWebAccessDomains(getWebAccessDomains());
         copy.setWebAccessScope(getWebAccessScope());

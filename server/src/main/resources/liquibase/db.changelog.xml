@@ -2900,6 +2900,13 @@
             ALTER TABLE configurations DROP COLUMN appAllowlist;
         </rollback>
     </changeSet>
+    <changeSet id="app-blocklist-v1" author="mdmesh" context="common">
+        <sql>
+            ALTER TABLE configurations ADD COLUMN appBlocklist BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE configurations ADD COLUMN appBlocklistPackages TEXT;
+        </sql>
+        <rollback>ALTER TABLE configurations DROP COLUMN appBlocklistPackages; ALTER TABLE configurations DROP COLUMN appBlocklist;</rollback>
+    </changeSet>
 
     <changeSet id="26.09.28-app-usage-policy" author="mdmesh" context="common">
         <comment>Per-configuration app time policies, aggregate device reports, and temporary administrator grants.</comment>

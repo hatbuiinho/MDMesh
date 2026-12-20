@@ -53,6 +53,8 @@ export const CONFIG_FIELDS: FieldDef[] = [
   // ── Apps ──────────────────────────────────────────────────────────────────
   { key: 'mainAppId', label: 'Main app', type: 'app', group: 'Apps', focused: true, enforced: true, help: 'Primary app launched on the device (the kiosk app in kiosk mode).' },
   { key: 'appAllowlist', label: 'Block apps outside this configuration', type: 'switch', group: 'Apps', focused: true, enforced: true, help: 'Hide launchable apps that are not assigned with the Install action. System-critical packages and the MDMesh agent stay available.' },
+  { key: 'appBlocklist', label: 'Block selected apps', type: 'switch', group: 'Apps', focused: true, enforced: true, help: 'Block selected apps while allowing other apps.' },
+  { key: 'appBlocklistPackages', label: 'Blocked apps', type: 'textarea', group: 'Apps', focused: true, enforced: true, help: 'Choose apps to block from App Library or Play Store. Apps are restored when removed from the blocklist or when the policy is disabled.' },
   { key: 'appAllowlistPackages', label: 'Additional allowed apps', type: 'textarea', group: 'Apps', focused: true, enforced: true, help: 'Allow apps without assigning an installation. Select from App Library or Play Store, including system apps.' },
   { key: 'contentAppId', label: 'Content app', type: 'app', group: 'Apps', help: 'Optional app used for content delivery.' },
   { key: 'autostartForeground', label: 'Keep apps foreground', type: 'tri', group: 'Apps', help: 'Hold auto-started apps in the foreground.' },
@@ -167,6 +169,6 @@ export const ENFORCED_KEYS: ReadonlySet<string> = new Set(ENFORCED_FIELDS.map((f
 export const KIOSK_AFFECTING_KEYS: ReadonlySet<string> = new Set([
   'kioskMode', 'mainAppId', 'kioskExit', 'kioskHome', 'kioskRecents', 'kioskNotifications', 'kioskSystemInfo',
   'kioskKeyguard', 'kioskLockButtons', 'password', 'backgroundColor', 'textColor', 'iconSize',
-  'applications', 'appAllowlist', 'appAllowlistPackages',
+  'applications', 'appAllowlist', 'appAllowlistPackages', 'appBlocklist', 'appBlocklistPackages',
   'webAccessMode', 'webAccessDomains', 'webAccessScope', 'webAccessPackages',
 ]);
