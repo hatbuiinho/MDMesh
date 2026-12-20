@@ -7,26 +7,29 @@ export function webFilterPackages(value: unknown): string[] {
 }
 
 /** Keep the server's package-ID format while selecting apps by name from the Library. */
-export function WebFilterAppSelector({ apps, value, disabled, onChange }: {
+export function WebFilterAppSelector({ apps, value, disabled, onChange, title = 'Select apps for web filter', allowCustomPackage = false, onLibraryAppAdded }: {
   apps: Application[];
   value: unknown;
   disabled?: boolean;
+  title?: string;
+  allowCustomPackage?: boolean;
+  onLibraryAppAdded: (app: Application) => void;
   onChange: (value: string) => void;
 }) {
+  const [customPackage, setCustomPackage] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [addedApps, setAddedApps] = useState<Application[]>([]);
-  const selected = webFilterPackages(value);
+  const selected = useMemo(() => webFilterPackages(value), [value]);
   const available = useMemo(() => {
     const seen = new Set<string>();
-    return [...addedApps, ...apps].filter((app) => {
+    return apps.filter((app) => {
       const pkg = app.pkg?.trim();
       if (!pkg || (app.type ?? 'app') === 'web' || seen.has(pkg)) return false;
       seen.add(pkg);
       return true;
     });
-  }, [addedApps, apps]);
-  const byPackage = new Map(available.map((app) => [app.pkg.trim(), app]));
-  const excludedIds = new Set(available.filter((app) => selected.includes(app.pkg.trim())).map((app) => app.id));
+  }, [apps]);
+  const byPackage = useMemo(() => new Map(available.map((app) => [app.pkg.trim(), app])), [available]);
+  const excludedIds = useMemo(() => new Set(available.filter((app) => selected.includes(app.pkg.trim())).map((app) => app.id)), [available, selected]);
 
   const update = (packages: string[]) => onChange(packages.join('\n'));
 
@@ -43,12 +46,19 @@ export function WebFilterAppSelector({ apps, value, disabled, onChange }: {
         );
       })}
       {!disabled && <button type="button" className="btn btn-sm cfg-app-add" onClick={() => setPickerOpen(true)}>Select apps from Library or Play Store</button>}
+      {allowCustomPackage && !disabled && <details className="app-management-custom-package">
+        <summary>Add an unlisted system package</summary>
+        <div>
+          <input className="input" aria-label="Unlisted system package" placeholder="com.android.settings" value={customPackage} onChange={(e) => setCustomPackage(e.target.value)} />
+          <button type="button" className="btn btn-sm" disabled={!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(customPackage.trim()) || selected.includes(customPackage.trim())} onClick={() => { update([...selected, customPackage.trim()]); setCustomPackage(''); }}>Add</button>
+        </div>
+      </details>}
       {pickerOpen && <AppPicker
         apps={available}
         excludeIds={excludedIds}
-        title="Select apps for web filter"
+        title={title}
         enablePlaySearch
-        onLibraryAppAdded={(app) => setAddedApps((current) => [...current, app])}
+        onLibraryAppAdded={onLibraryAppAdded}
         onAdd={(chosen) => update([...selected, ...chosen.map((app) => app.pkg.trim())])}
         onClose={() => setPickerOpen(false)}
       />}

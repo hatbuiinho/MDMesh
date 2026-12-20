@@ -4,22 +4,21 @@ import type { Application } from '../api/applications';
 import { AppPicker } from './AppPicker';
 
 const DAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-export function RestScheduleEditor({ schedules, onChange, apps, readOnly }: {
+export function RestScheduleEditor({ schedules, onChange, apps, readOnly, onLibraryAppAdded }: {
   schedules: AppRestSchedule[]; onChange: (value: AppRestSchedule[]) => void;
-  apps: Application[]; readOnly: boolean;
+  apps: Application[]; readOnly: boolean; onLibraryAppAdded: (app: Application) => void;
 }) {
   const [openPicker, setOpenPicker] = useState<{ id: string; field: 'packages' | 'exceptions' } | null>(null);
-  const [addedApps, setAddedApps] = useState<Application[]>([]);
   const available = useMemo(() => {
     const seen = new Set<string>();
-    return [...addedApps, ...apps].filter((app) => {
+    return apps.filter((app) => {
       const pkg = app.pkg?.trim();
       if (!pkg || (app.type ?? 'app') === 'web' || seen.has(pkg)) return false;
       seen.add(pkg);
       return true;
     });
-  }, [addedApps, apps]);
-  const byPackage = new Map(available.map((app) => [app.pkg.trim(), app]));
+  }, [apps]);
+  const byPackage = useMemo(() => new Map(available.map((app) => [app.pkg.trim(), app])), [available]);
   const update = (index: number, patch: Partial<AppRestSchedule>) => onChange(schedules.map((s, i) => i === index ? { ...s, ...patch } : s));
   const selectedApps = (s: AppRestSchedule, index: number, field: 'packages' | 'exceptions') =>
     <div className="usage-schedule-apps">
@@ -54,7 +53,7 @@ export function RestScheduleEditor({ schedules, onChange, apps, readOnly }: {
         excludeIds={new Set(available.filter((app) => selected.includes(app.pkg.trim())).map((app) => app.id))}
         title={openPicker.field === 'packages' ? 'Chọn ứng dụng bị hạn chế' : 'Chọn ứng dụng ngoại lệ'}
         enablePlaySearch
-        onLibraryAppAdded={(app) => setAddedApps((current) => [...current, app])}
+        onLibraryAppAdded={onLibraryAppAdded}
         onAdd={(chosen) => update(index, { [openPicker.field]: [...new Set([...selected, ...chosen.map((app) => app.pkg.trim())])] })}
         onClose={() => setOpenPicker(null)}
       />;

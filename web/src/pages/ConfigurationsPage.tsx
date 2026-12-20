@@ -28,6 +28,11 @@ import { NetworkPolicyEditor } from '../components/NetworkPolicyEditor';
 import { AppUsagePolicyEditor } from '../components/AppUsagePolicyEditor';
 import { WebFilterAppSelector, webFilterPackages } from '../components/WebFilterAppSelector';
 
+const APP_MANAGEMENT = 'App management';
+const APP_TABS = ['App access', 'Usage limits', 'Network access'] as const;
+type AppTab = typeof APP_TABS[number];
+const WEB_FIELDS = new Set(['webAccessMode', 'webAccessDomains', 'webAccessScope', 'webAccessPackages']);
+
 // The seeded device-template defaults are locked: view-only, and used as bases
 // for new configs (start from scratch or from one of these).
 const DEFAULT_CONFIG_NAMES = new Set([
@@ -117,8 +122,10 @@ export function ConfigurationsPage() {
     return (
       <AppShell title="Configuration">
         <ConfigEditor
+          key={editing.id ?? editing.name}
           initial={editing}
           apps={apps}
+          onLibraryAppAdded={(app) => setApps((current) => [...current.filter((item) => item.id !== app.id), app])}
           readOnly={readOnly}
           deviceCount={editing.id != null ? affectedDeviceCount(sync[editing.id]) : 0}
           onCancel={() => setEditing(null)}
@@ -357,6 +364,7 @@ function CopyModal({ source, onClose, onDone }: { source: Configuration; onClose
 function ConfigEditor({
   initial,
   apps,
+  onLibraryAppAdded,
   readOnly,
   deviceCount,
   onCancel,
@@ -365,6 +373,7 @@ function ConfigEditor({
 }: {
   initial: Configuration;
   apps: Application[];
+  onLibraryAppAdded: (app: Application) => void;
   readOnly: boolean;
   /** Devices that will re-apply kiosk; null when unknown (confirm without a number). */
   deviceCount: number | null;
@@ -381,6 +390,14 @@ function ConfigEditor({
   const [baseline, setBaseline] = useState<Configuration>(() => ({ ...initial }));
   const [advanced, setAdvanced] = useState(false);
   const [activeSection, setActiveSection] = useState<string>(() => GROUP_ORDER[0] ?? 'Applications');
+  const [appTab, setAppTab] = useState<AppTab>('App access');
+  const [visitedTabs, setVisitedTabs] = useState<Set<AppTab>>(() => new Set(['App access']));
+  const selectAppTab = (tab: AppTab) => {
+    setAppTab(tab);
+    setVisitedTabs((current) => new Set([...current, tab]));
+  };
+  const [usageDirty, setUsageDirty] = useState(false);
+  const [networkDirty, setNetworkDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [confirmKeys, setConfirmKeys] = useState<string[] | null>(null);
@@ -440,6 +457,12 @@ function ConfigEditor({
   }
 
   function requestSave() {
+    if (usageDirty || networkDirty) {
+      setActiveSection(APP_MANAGEMENT);
+      selectAppTab(usageDirty ? 'Usage limits' : 'Network access');
+      toast.push('err', 'Unsaved app policies', 'Save or discard the policy changes in this tab before saving the configuration.');
+      return;
+    }
     if (!String(draft.name ?? '').trim()) {
       toast.push('err', 'Name required', 'Give the configuration a name.');
       return;
@@ -451,7 +474,7 @@ function ConfigEditor({
     const hasAssignedAllowedApp = allowed.some((a) => (a.action ?? 1) === 1 && a.pkg?.trim());
     const hasAdditionalAllowedPackage = Boolean(String(draft.appAllowlistPackages ?? '').trim());
     if (draft.appAllowlist && !hasAssignedAllowedApp && !hasAdditionalAllowedPackage) {
-      toast.push('err', 'Allowed app required', 'Add an app with the Install action or enter an allowed system package before enabling the app allowlist.');
+      toast.push('err', 'Allowed app required', 'Add an app with the Install action or select an additional allowed app before enabling the app allowlist.');
       return;
     }
     const webMode = String(draft.webAccessMode ?? 'OFF');
@@ -497,14 +520,14 @@ function ConfigEditor({
 
   const enforcedByGroup = GROUP_ORDER.map((g) => ({
     group: g,
-    fields: PRIMARY_FIELDS.filter((f) => f.group === g),
+    fields: PRIMARY_FIELDS.filter((f) => f.group === g && !WEB_FIELDS.has(f.key)),
   })).filter((x) => x.fields.length > 0);
 
   const legacyByGroup = GROUP_ORDER.map((g) => ({
     group: g,
     fields: LEGACY_FIELDS.filter((f) => f.group === g),
   })).filter((x) => x.fields.length > 0);
-  const sectionKeys = [...enforcedByGroup.map((x) => x.group), 'Applications', 'App usage', 'Legacy fields'];
+  const sectionKeys = [...enforcedByGroup.map((x) => x.group === 'Apps' ? APP_MANAGEMENT : x.group), 'Legacy fields'];
   const dirty = useMemo(() => !readOnly && JSON.stringify(draft) !== JSON.stringify(baseline), [baseline, draft, readOnly]);
   useEffect(() => {
     if (!dirty) return;
@@ -513,7 +536,7 @@ function ConfigEditor({
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
   const safeCancel = () => {
-    if (!dirty || window.confirm('Discard unsaved configuration changes?')) onCancel();
+    if (!(dirty || usageDirty || networkDirty) || window.confirm('Discard unsaved configuration changes?')) onCancel();
   };
 
   return (
@@ -528,7 +551,7 @@ function ConfigEditor({
           {isNew ? 'New configuration' : String(initial.name)}
         </h1>
         <div style={{ flex: 1 }} />
-        {dirty && <span className="cfg-unsaved">Unsaved changes</span>}
+        {(dirty || usageDirty || networkDirty) && <span className="cfg-unsaved">Unsaved changes</span>}
         <button className="btn" onClick={safeCancel} disabled={busy}>{readOnly ? 'Back' : 'Cancel'}</button>
         {readOnly ? (
           onDuplicate && <button className="btn btn-primary" onClick={onDuplicate}>Duplicate to edit</button>
@@ -573,59 +596,85 @@ function ConfigEditor({
           </div>
         </nav>
         <main className="cfg-editor-content">
-      {enforcedByGroup.filter(({ group }) => group === activeSection).map(({ group, fields }) => (
+      {enforcedByGroup.filter(({ group }) => group !== 'Apps' && group === activeSection).map(({ group, fields }) => (
         <section className="panel cfg-panel" key={group}>
           <div className="cfg-sec-h">{group}</div>
-          {fields.filter((f) => {
-            if (f.key === 'webAccessDomains' || f.key === 'webAccessScope') return draft.webAccessMode !== 'OFF';
-            if (f.key === 'webAccessPackages') return draft.webAccessMode !== 'OFF' && draft.webAccessScope === 'SELECTED';
-            return true;
-          }).map((f) => (
-            <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} disabled={readOnly} onChange={(v) => set(f.key, v)} />
+          {fields.map((f) => (
+            <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />
           ))}
         </section>
       ))}
 
-      {activeSection === 'Applications' && <section className="panel cfg-panel">
-        <div className="cfg-sec-h" style={{ display: 'flex', alignItems: 'center' }}>
-          <span>Allowed apps</span>
-          {!readOnly && (
-            <button className="btn btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setPickerOpen(true)}>
-              Add apps
-            </button>
-          )}
-        </div>
-        <p className="note" style={{ margin: '0 0 12px' }}>
-          Apps this template installs on its devices. Set an app to “Remove” to uninstall it.
-        </p>
-        {allowed.length === 0 && <div className="cfg-empty">No apps assigned.</div>}
-        {allowed.map((a) => (
-          <div className="cfg-app" key={a.id}>
-            <span className="cfg-app-nm">{a.name ?? a.pkg ?? `#${a.id}`}</span>
-            <span className="cfg-app-pkg mono">{a.pkg}</span>
-            <select
-              className="sel"
-              value={a.action ?? 1}
-              disabled={readOnly}
-              onChange={(e) => setAppAction(a.id, Number(e.target.value))}
-            >
-              <option value={1}>Install</option>
-              <option value={2}>Remove</option>
-              <option value={0}>Hide icon</option>
-            </select>
-            {!readOnly && (
-              <button className="btn btn-sm btn-ghost" onClick={() => removeApp(a.id)} aria-label="Remove app">✕</button>
-            )}
+      <div hidden={activeSection !== APP_MANAGEMENT}>
+        <div className="panel cfg-panel app-management-head">
+          <h2>App management</h2>
+          <p className="note">Manage which apps devices can use, when they can use them, and their internet access.</p>
+          <div className="app-management-tabs" role="group" aria-label="App management views">
+            {APP_TABS.map((tab) => <button key={tab} type="button" aria-pressed={appTab === tab} className={appTab === tab ? 'on' : ''} onClick={() => selectAppTab(tab)}>{tab}{((tab === 'Usage limits' && usageDirty) || (tab === 'Network access' && networkDirty)) && <span className="app-management-dirty" aria-label="Unsaved changes" />}</button>)}
           </div>
-        ))}
-      </section>}
-
-      {activeSection === 'App usage' && <section className="panel cfg-panel">
-        <div className="cfg-sec-h">App usage limits</div>
-        <p className="note">Daily quotas and allowed time windows are enforced locally, including while devices are offline.</p>
-        <NetworkPolicyEditor configurationId={initial.id} apps={apps} readOnly={readOnly} />
-        <AppUsagePolicyEditor configurationId={initial.id} apps={allowed} libraryApps={apps} readOnly={readOnly} />
-      </section>}
+        </div>
+        <div hidden={appTab !== 'App access'}>
+          <section className="panel cfg-panel">
+            <h3 className="cfg-sec-h">App access policy</h3>
+            {PRIMARY_FIELDS.filter((f) => f.group === 'Apps' && f.key !== 'mainAppId').map((f) => (
+              <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />
+            ))}
+          </section>
+          <section className="panel cfg-panel">
+            <div className="app-management-section-head">
+              <div><h3 className="cfg-sec-h">Assigned apps <span className="muted">({allowed.length})</span></h3><p className="note">Install, hide icons or remove apps. Installed apps are included in the allowlist.</p></div>
+              {!readOnly && <button className="btn btn-sm" disabled={!appsReady} onClick={() => setPickerOpen(true)}>Add apps</button>}
+            </div>
+            {allowed.length === 0 && <div className="cfg-empty">No apps assigned.</div>}
+            {allowed.map((a) => (
+              <div className="cfg-app" key={a.id}>
+                <span className="cfg-app-nm">{a.name ?? a.pkg ?? `#${a.id}`}</span>
+                <span className="cfg-app-pkg mono">{a.pkg}</span>
+                <select
+                  className="sel"
+                  value={a.action ?? 1}
+                  disabled={readOnly}
+                  onChange={(e) => setAppAction(a.id, Number(e.target.value))}
+                >
+                  <option value={1}>Install</option>
+                  <option value={2}>Remove</option>
+                  <option value={0}>Hide icon</option>
+                </select>
+                {!readOnly && (
+                  <button className="btn btn-sm btn-ghost" onClick={() => removeApp(a.id)} aria-label="Remove app">✕</button>
+                )}
+              </div>
+            ))}
+          </section>
+          <section className="panel cfg-panel">
+            <h3 className="cfg-sec-h">Main app</h3>
+            {PRIMARY_FIELDS.filter((f) => f.key === 'mainAppId').map((f) => (
+              <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />
+            ))}
+          </section>
+        </div>
+        {visitedTabs.has('Usage limits') && <div hidden={appTab !== 'Usage limits'}>
+          <section className="panel cfg-panel">
+            <h3 className="cfg-sec-h">App usage limits & schedules</h3>
+            <p className="note">Daily quotas and allowed time windows are enforced locally, including while devices are offline. Save usage policies here separately from the configuration.</p>
+            <AppUsagePolicyEditor configurationId={initial.id} apps={allowed} libraryApps={apps} readOnly={readOnly} onLibraryAppAdded={onLibraryAppAdded} onDirtyChange={setUsageDirty} />
+          </section>
+        </div>}
+        {visitedTabs.has('Network access') && <div hidden={appTab !== 'Network access'}>
+          <section className="panel cfg-panel">
+            <h3 className="cfg-sec-h">Web filtering</h3>
+            <p className="note">These settings are saved with the configuration.</p>
+            {PRIMARY_FIELDS.filter((f) => WEB_FIELDS.has(f.key)).filter((f) => {
+              if (f.key === 'webAccessDomains' || f.key === 'webAccessScope') return draft.webAccessMode !== 'OFF';
+              if (f.key === 'webAccessPackages') return draft.webAccessMode !== 'OFF' && draft.webAccessScope === 'SELECTED';
+              return true;
+            }).map((f) => <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />)}
+          </section>
+          <section className="panel cfg-panel">
+            <NetworkPolicyEditor configurationId={initial.id} apps={apps} readOnly={readOnly} onLibraryAppAdded={onLibraryAppAdded} onDirtyChange={setNetworkDirty} />
+          </section>
+        </div>}
+      </div>
 
       {activeSection === 'Legacy fields' && <><button className="cfg-adv-toggle" onClick={() => setAdvanced((v) => !v)}>
         {advanced ? '▾' : '▸'} Legacy Headwind fields ({LEGACY_FIELDS.length}) — not applied by the MDMesh agent
@@ -639,7 +688,7 @@ function ConfigEditor({
           <section className="panel cfg-panel" key={group}>
             <div className="cfg-sec-h">{group}</div>
             {fields.map((f) => (
-              <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} disabled={readOnly} onChange={(v) => set(f.key, v)} />
+              <Field key={f.key} def={f} value={draft[f.key]} apps={apps} assigned={allowed} onLibraryAppAdded={onLibraryAppAdded} disabled={readOnly} onChange={(v) => set(f.key, v)} />
             ))}
           </section>
         ))}</>}
@@ -664,6 +713,7 @@ function Field({
   value,
   apps,
   assigned,
+  onLibraryAppAdded,
   disabled,
   onChange,
 }: {
@@ -671,26 +721,27 @@ function Field({
   value: unknown;
   apps: Application[];
   assigned: ConfigApp[];
+  onLibraryAppAdded: (app: Application) => void;
   disabled?: boolean;
   onChange: (v: unknown) => void;
 }) {
   return (
-    <div className="cfg-field">
+    <div className={`cfg-field${def.key === 'appAllowlistPackages' || def.key === 'webAccessPackages' ? ' cfg-package-field' : ''}`}>
       <div className="cfg-field-label">
         <label>{def.label}</label>
         {def.enforced ? <span className="chip chip-enforced" title="Applied on devices by the MDMesh agent">Enforced</span> : null}
         <span className="cfg-field-help">{def.help}</span>
       </div>
       <div className="cfg-field-ctl">
-        <FieldControl def={def} value={value} apps={apps} assigned={assigned} disabled={disabled} onChange={onChange} />
+        <FieldControl def={def} value={value} apps={apps} assigned={assigned} onLibraryAppAdded={onLibraryAppAdded} disabled={disabled} onChange={onChange} />
       </div>
     </div>
   );
 }
 
-function FieldControl({ def, value, apps, assigned, disabled, onChange }: { def: FieldDef; value: unknown; apps: Application[]; assigned: ConfigApp[]; disabled?: boolean; onChange: (v: unknown) => void }) {
-  if (def.key === 'webAccessPackages') {
-    return <WebFilterAppSelector apps={apps} value={value} disabled={disabled} onChange={onChange} />;
+function FieldControl({ def, value, apps, assigned, onLibraryAppAdded, disabled, onChange }: { def: FieldDef; value: unknown; apps: Application[]; assigned: ConfigApp[]; onLibraryAppAdded: (app: Application) => void; disabled?: boolean; onChange: (v: unknown) => void }) {
+  if (def.key === 'webAccessPackages' || def.key === 'appAllowlistPackages') {
+    return <WebFilterAppSelector apps={apps} onLibraryAppAdded={onLibraryAppAdded} value={value} disabled={disabled} onChange={onChange} title={def.key === 'appAllowlistPackages' ? 'Select additional allowed apps' : 'Select apps for web filter'} allowCustomPackage={def.key === 'appAllowlistPackages'} />;
   }
   switch (def.type) {
     case 'switch':

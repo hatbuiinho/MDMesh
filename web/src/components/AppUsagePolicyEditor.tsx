@@ -37,23 +37,22 @@ const zoneLabel = (zone: string) => {
 const zoneTime = (zone: string) => { try { return new Intl.DateTimeFormat(undefined, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date()); } catch { return ''; } };
 const windowError = (w: AppUsageWindow) => !w.days.length ? 'Choose at least one day.' : w.from === w.to ? 'Start and end time must be different.' : '';
 
-export function AppUsagePolicyEditor({ configurationId, apps, libraryApps, readOnly }: { configurationId?: number; apps: ConfigApp[]; libraryApps: Application[]; readOnly: boolean }) {
+export function AppUsagePolicyEditor({ configurationId, apps, libraryApps, readOnly, onLibraryAppAdded, onDirtyChange }: { configurationId?: number; apps: ConfigApp[]; libraryApps: Application[]; readOnly: boolean; onLibraryAppAdded: (app: Application) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const toast = useToast();
   const initial = useMemo<AppUsagePolicy>(() => ({ timezone: browserZone(), rules: [], schedules: [] }), []);
   const [policy, setPolicy] = useState(initial), [saved, setSaved] = useState(initial);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [reload, setReload] = useState(0);
   const [picker, setPicker] = useState(false);
-  const [addedApps, setAddedApps] = useState<Application[]>([]);
   const available = useMemo(() => {
     const seen = new Set<string>();
-    return [...addedApps, ...libraryApps].filter((app) => {
+    return libraryApps.filter((app) => {
       const pkg = app.pkg?.trim();
       if (!pkg || (app.type ?? 'app') === 'web' || seen.has(pkg)) return false;
       seen.add(pkg);
       return true;
     });
-  }, [addedApps, libraryApps]);
+  }, [libraryApps]);
   const byPackage = useMemo(() => new Map(available.map((app) => [app.pkg.trim(), app])), [available]);
   const excludedIds = useMemo(() => {
     const selected = new Set(policy.rules.map((rule) => rule.packageName));
@@ -70,6 +69,7 @@ export function AppUsagePolicyEditor({ configurationId, apps, libraryApps, readO
   }, [configurationId, reload]);
 
   const dirty = JSON.stringify(policy) !== JSON.stringify(saved);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => { if (!dirty) return; const warn = (e: BeforeUnloadEvent) => e.preventDefault(); window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
   if (!configurationId) return <p className="note">Save the configuration first, then add app usage rules.</p>;
 
@@ -99,7 +99,7 @@ export function AppUsagePolicyEditor({ configurationId, apps, libraryApps, readO
   if (error) return <div className="banner banner-alert usage-load-error" role="alert"><span><b>Could not load app usage policy.</b><br />{error}</span><button className="btn btn-sm" onClick={() => setReload((v) => v + 1)}>Retry</button></div>;
   return <>
     <div className="usage-timezone"><div><label htmlFor={`usage-timezone-${configurationId}`}>Policy timezone</label><span>All schedules in this configuration use this timezone.</span></div><div><select id={`usage-timezone-${configurationId}`} className="sel" disabled={readOnly} value={policy.timezone} onChange={(e) => setPolicy({ ...policy, timezone: e.target.value })}>{timezoneOptions.map(({ zone, label }) => <option key={zone} value={zone}>{label}</option>)}</select><small>Current policy time: {zoneTime(policy.timezone)}</small></div></div>
-    <RestScheduleEditor schedules={policy.schedules ?? []} onChange={schedules => setPolicy(p => ({ ...p, schedules }))} apps={libraryApps} readOnly={readOnly} />
+    <RestScheduleEditor schedules={policy.schedules ?? []} onChange={schedules => setPolicy(p => ({ ...p, schedules }))} apps={libraryApps} readOnly={readOnly} onLibraryAppAdded={onLibraryAppAdded} />
     {!policy.rules.length && <div className="cfg-empty usage-empty">No app limits yet. Select an app from Library or Play Store to create a daily limit.</div>}
     <div className="usage-rules">{policy.rules.map((r, ri) => { const app = byPackage.get(r.packageName) ?? installed.find((a) => a.pkg === r.packageName); return <article className={`usage-rule-card${r.enabled ? '' : ' is-disabled'}`} key={r.id ?? r.packageName}>
       <header className="usage-rule-head"><div><strong>{app?.name || r.packageName}</strong><span className="mono">{r.packageName}{!app ? ' · Not in Library' : ''}</span></div><label className="kiosk-toggle"><input type="checkbox" disabled={readOnly} checked={r.enabled} onChange={(e) => update(ri, { enabled: e.target.checked })} /> Enabled</label>{!readOnly && <button className="btn btn-sm btn-ghost usage-danger" onClick={() => setPolicy({ ...policy, rules: policy.rules.filter((_, n) => n !== ri) })}>Delete rule</button>}</header>
@@ -113,7 +113,7 @@ export function AppUsagePolicyEditor({ configurationId, apps, libraryApps, readO
       excludeIds={excludedIds}
       title="Select apps for daily limits"
       enablePlaySearch
-      onLibraryAppAdded={(app) => setAddedApps((current) => [...current, app])}
+      onLibraryAppAdded={onLibraryAppAdded}
       onAdd={addApps}
       onClose={() => setPicker(false)}
     />}
