@@ -67,6 +67,15 @@ public class AgentReenrollmentTest {
         order.verify(commands).findDeviceNumberByHardwareId(7, "hardware-a");
     }
 
+    @Test public void scopedTokenCannotRotateCredentialsOutsideItsConfiguration() {
+        token.setScopedUserId(12);
+        when(commands.findDeviceNumberByHardwareId(7, "hardware-a")).thenReturn("original");
+        when(devices.getDeviceByNumber("original")).thenReturn(device("original"));
+        assertEquals(Response.PERMISSION_DENIED().getStatus(), resource.enroll(request).getStatus());
+        verify(commands, never()).updateDeviceSecretHash(anyString(), anyString());
+        verifyNoInteractions(installer);
+    }
+
     @Test public void unknownHardwareCreatesNewDeviceInTokenCustomer() {
         when(devices.createNewDeviceForToken(anyString(), eq(7), eq(99)))
                 .thenAnswer(call -> device(call.getArgument(0)));

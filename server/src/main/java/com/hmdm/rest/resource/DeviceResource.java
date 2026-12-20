@@ -213,6 +213,12 @@ public class DeviceResource {
                 return Response.PERMISSION_DENIED();
             }
 
+            if (SecurityContext.get().isConfigurationScoped()) {
+                if (!SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
+                if (device.getIds() != null) {
+                    for (Integer id : device.getIds()) if (deviceDAO.getDeviceById(id) == null) return Response.PERMISSION_DENIED();
+                }
+            }
             Device dbDevice;
             try {
                 dbDevice = this.deviceDAO.getDeviceByNumber(device.getNumber());
@@ -310,6 +316,11 @@ public class DeviceResource {
         }
 
         if (device.getIds() != null) {
+            if (SecurityContext.get().isConfigurationScoped()) {
+                for (Integer id : device.getIds()) {
+                    if (deviceDAO.getDeviceById(id) == null) return Response.PERMISSION_DENIED();
+                }
+            }
             // Device IDs are transferred in the "ids" parameter
             Iterator it = device.getIds().iterator();
 
@@ -409,6 +420,7 @@ public class DeviceResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response notifyDevicesOnUpdate(@PathParam("id") Integer id) {
         try {
+            if (this.deviceDAO.getDeviceById(id) == null) return Response.PERMISSION_DENIED();
             this.pushService.notifyDeviceOnApplicationSettingUpdate(id);
             return Response.OK();
         } catch (Exception e) {

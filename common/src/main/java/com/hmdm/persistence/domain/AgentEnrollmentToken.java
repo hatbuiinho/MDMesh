@@ -42,6 +42,10 @@ public class AgentEnrollmentToken implements Serializable {
     private Long expiresAt;
     /** Configuration the enrolled device is bound to; NULL = the customer's settings default. */
     private Integer configurationId;
+    private Integer scopedUserId;
+
+    public Integer getScopedUserId() { return scopedUserId; }
+    public void setScopedUserId(Integer scopedUserId) { this.scopedUserId = scopedUserId; }
 
     public AgentEnrollmentToken() {
     }

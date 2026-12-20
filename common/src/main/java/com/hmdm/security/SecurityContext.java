@@ -134,6 +134,17 @@ public class SecurityContext {
      * @param permission a permission to check for granting.
      * @return <code>true</code> if current user is granted a specified permission; <code>false</code> otherwise.
      */
+    public boolean isConfigurationScoped() {
+        return getCurrentUser().map(u -> !u.isAllConfigAvailable()).orElse(false);
+    }
+
+    public boolean allowsConfiguration(Integer configurationId) {
+        return getCurrentUser().map(u -> u.isAllConfigAvailable() ||
+                (configurationId != null && u.getConfigurations() != null &&
+                        u.getConfigurations().stream().anyMatch(c -> configurationId.equals(c.getId()))))
+                .orElse(false);
+    }
+
     public boolean hasPermission(String permission) {
         return isSuperAdmin() ||
                 getCurrentUser()

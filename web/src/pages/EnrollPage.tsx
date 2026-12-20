@@ -1,6 +1,8 @@
 import { listAgentReleases, type AgentRelease } from '../api/rollout';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppShell } from '../ui/AppShell';
+import { useAuth } from '../auth/AuthContext';
+import { isConfigurationScoped } from '../api/auth';
 import { IconCopy } from '../ui/icons';
 import { useToast } from '../ui/toast';
 import { mintEnrollToken } from '../api/enroll';
@@ -24,6 +26,8 @@ type Mode = 'qr' | 'token';
 
 export function EnrollPage() {
   const toast = useToast();
+  const { user } = useAuth();
+  const scoped = isConfigurationScoped(user);
   const [agentReleases, setAgentReleases] = useState<AgentRelease[]>([]);
   const [agentReleaseId, setAgentReleaseId] = useState('');
   const agentRelease = agentReleases.find((r) => String(r.id) === agentReleaseId);
@@ -42,7 +46,12 @@ export function EnrollPage() {
   });
 
   // Load configurations so the enroller can pull a config's saved provisioning Wi-Fi into the QR.
-  useEffect(() => { getConfigurations().then(setConfigs).catch(() => undefined); }, []);
+  useEffect(() => {
+    getConfigurations().then((rows) => {
+      setConfigs(rows);
+      if (scoped) setCfgId((current) => rows.some((c) => String(c.id) === current) ? current : String(rows[0]?.id ?? ''));
+    }).catch(() => setTokError('Could not load configurations.'));
+  }, [scoped]);
 
   // When a configuration is selected, fill the Wi-Fi fields from its saved values (still editable).
   useEffect(() => {
@@ -54,11 +63,17 @@ export function EnrollPage() {
     setWifiSec((SECURITY_VALUES as string[]).includes(sec) ? (sec as WifiSecurity) : 'WPA');
   }, [cfgId, configs]);
 
-  async function generate(configurationId?: number) {
+  const generation = useRef(0);
+  const validSelection = !scoped || configs.some((config) => String(config.id) === cfgId);
+  async function generate(configurationId = Number(cfgId) || undefined) {
+    const attempt = ++generation.current;
+    setToken(null);
+    if (!validSelection) { setBusy(false); return; }
     setBusy(true);
     setTokError(null);
     try {
       const res = await mintEnrollToken(configurationId);
+      if (generation.current !== attempt) return;
       if (res.token) {
         setToken(res.token);
         setExpiresAt(res.expiresAt);
@@ -66,11 +81,12 @@ export function EnrollPage() {
         setTokError('The server did not return a token.');
       }
     } catch (err) {
+      if (generation.current !== attempt) return;
       if (err instanceof ApiError && err.httpStatus === 0) setTokError('Cannot reach the server.');
       else if (err instanceof ApiError) setTokError(err.message || 'Failed to generate a token.');
       else setTokError('Failed to generate a token.');
     } finally {
-      setBusy(false);
+      if (generation.current === attempt) setBusy(false);
     }
   }
 
@@ -81,7 +97,7 @@ export function EnrollPage() {
     const id = Number(cfgId);
     void generate(Number.isFinite(id) && id > 0 ? id : undefined);
     // eslint-disable-next-line
-  }, [cfgId]);
+  }, [cfgId, validSelection]);
 
   async function copy() {
     if (!token) return;
@@ -107,11 +123,22 @@ export function EnrollPage() {
           </span>
         </div>
 
+        <section className="panel">
+          <label className="set-row">
+            <span className="k">Configuration</span>
+            <select className="sel" value={cfgId} onChange={(e) => setCfgId(e.target.value)} disabled={busy}>
+              {!scoped && <option value="">Server default</option>}
+              {scoped && !configs.length && <option value="">No configuration available</option>}
+              {configs.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+            </select>
+          </label>
+        </section>
+
         {mode === 'qr' && (
           <section className="panel">
             <div className="panel-head">
               <h2 className="panel-title">Scan to enroll</h2>
-              <button className="btn btn-sm" onClick={() => void generate()} disabled={busy}>
+              <button className="btn btn-sm" onClick={() => void generate()} disabled={busy || (scoped && !configs.some((c) => String(c.id) === cfgId))}>
                 {busy ? 'Generating…' : 'New code'}
               </button>
             </div>
@@ -146,17 +173,6 @@ export function EnrollPage() {
                 <details className="wifi-block" open={!!wifiSsid.trim()}>
                   <summary>Pre-connect Wi-Fi during setup (optional)</summary>
                   <div className="wifi-fields">
-                    {configs.length > 0 && (
-                      <label>
-                        Load Wi-Fi from configuration
-                        <select className="sel" value={cfgId} onChange={(e) => setCfgId(e.target.value)}>
-                          <option value="">— none / enter manually —</option>
-                          {configs.map((c) => (
-                            <option key={String(c.id)} value={String(c.id)}>{c.name}</option>
-                          ))}
-                        </select>
-                      </label>
-                    )}
                     <label>
                       Network name (SSID)
                       <input value={wifiSsid} onChange={(e) => setWifiSsid(e.target.value)} placeholder="Office-WiFi" />
@@ -202,7 +218,7 @@ export function EnrollPage() {
           <section className="panel enroll-wrap">
             <div className="panel-head">
               <h2 className="panel-title">Enrollment token</h2>
-              <button className="btn btn-primary btn-sm" onClick={() => void generate()} disabled={busy}>
+              <button className="btn btn-primary btn-sm" onClick={() => void generate()} disabled={busy || (scoped && !configs.some((c) => String(c.id) === cfgId))}>
                 {busy ? 'Generating…' : token ? 'Generate another' : 'Generate token'}
               </button>
             </div>

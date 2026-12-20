@@ -2,6 +2,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { getLatestScan, scanApps, type AppInfo } from '../api/deviceApps';
 import { forceSync, queueCommand } from '../api/commands';
 import { useToast } from '../ui/toast';
+import { useAuth } from '../auth/AuthContext';
+import { isConfigurationScoped } from '../api/auth';
 import { Modal } from '../ui/Modal';
 import { deviceDisplayName } from '../ui/format';
 import { Link } from 'react-router-dom';
@@ -10,6 +12,8 @@ import { RowActionsMenu } from '../ui/RowActionsMenu';
 
 export function DeviceAppsTab({ device }: { device: { number: string; description?: string | null } }) {
   const toast = useToast();
+  const { user } = useAuth();
+  const scoped = isConfigurationScoped(user);
   const abortRef = useRef<AbortController | null>(null);
   const [apps, setApps] = useState<AppInfo[] | null>(null);
   const [scannedAt, setScannedAt] = useState<number | null>(null);
@@ -94,7 +98,7 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
   const allVisibleChecked = selectable.length > 0 && selectable.every((app) => checkedPackages.has(app.pkg));
 
   async function addToLibrary(candidates: AppInfo[]) {
-    if (addingRef.current || !candidates.length) return;
+    if (scoped || addingRef.current || !candidates.length) return;
     addingRef.current = true;
     setAdding(true);
     const completed = new Set<string>();
@@ -169,7 +173,7 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
   return (
     <div className="device-apps">
         <h2>Installed apps</h2>
-        <p className="muted">Apps reported by {deviceDisplayName(device)}. Add to Library registers the package name for use in configurations; it does not download or install an APK. Uninstall results appear in Control → Recent commands.</p>
+        <p className="muted">Apps reported by {deviceDisplayName(device)}. {!scoped && "Add to Library registers the package name for use in configurations; it does not download or install an APK."} Uninstall results appear in Control → Recent commands.</p>
         <div className="kiosk-toolbar">
           <input className="kiosk-search" placeholder="Search apps…" aria-label="Search apps"
             value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -183,7 +187,7 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
         {scannedAt && <p className="muted">Scan from {new Date(scannedAt).toLocaleString()}{scanning ? ' · refreshing…' : ''} · {apps?.length ?? 0} apps</p>}
         {error && <p className="err-text">{error}</p>}
         {libraryError && <p className="err-text">{libraryError} <button className="btn btn-sm" disabled={adding} onClick={() => void loadLibrary()}>Retry library</button></p>}
-        {apps && <div className="kiosk-toolbar">
+        {apps && !scoped && <div className="kiosk-toolbar">
           <label className="kiosk-toggle">
             <input type="checkbox" checked={allVisibleChecked} disabled={!library || !!libraryError || adding || !selectable.length}
               onChange={() => setCheckedPackages((previous) => {
@@ -202,7 +206,7 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
         <div className="kiosk-applist">
           {visible.slice(0, visibleLimit).map((app) => (
             <div key={app.pkg} className="kiosk-app" title={app.pkg}>
-              <input type="checkbox" aria-label={`Select ${app.label || app.pkg}`} checked={checkedPackages.has(app.pkg) && !libraryPackages.has(app.pkg)}
+              {!scoped && <input type="checkbox" aria-label={`Select ${app.label || app.pkg}`} checked={checkedPackages.has(app.pkg) && !libraryPackages.has(app.pkg)}
                 disabled={!library || !!libraryError || adding || libraryPackages.has(app.pkg)}
                 onChange={(event) => {
                   const checked = event.target.checked;
@@ -211,7 +215,7 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
                     if (checked) next.add(app.pkg); else next.delete(app.pkg);
                     return next;
                   });
-                }} />
+                }} />}
               <span className="kiosk-ico ph">{(app.label || app.pkg).slice(0, 1).toUpperCase()}</span>
               <span className="kiosk-app-meta">
                 <span className="kiosk-app-label">{app.label || app.pkg}</span>
@@ -220,11 +224,11 @@ export function DeviceAppsTab({ device }: { device: { number: string; descriptio
               <span className="kiosk-badges">
                 {app.system && <span className="kiosk-badge sys">system</span>}
                 {queuedPackages.has(app.pkg) && <span className="kiosk-badge">Queued</span>}
-                {libraryPackages.has(app.pkg) && <Link className="kiosk-badge" to="/apps">In Library</Link>}
+                {libraryPackages.has(app.pkg) && (scoped ? <span className="kiosk-badge">In Library</span> : <Link className="kiosk-badge" to="/apps">In Library</Link>)}
               </span>
                 <RowActionsMenu label={`Actions for ${app.label || app.pkg}`} actions={[
-                  { label: 'Add to Library', disabled: libraryPackages.has(app.pkg) || !library || !!libraryError || adding || busy || scanning,
-                    onSelect: () => { void addToLibrary([app]); } },
+                  ...(scoped ? [] : [{ label: 'Add to Library', disabled: libraryPackages.has(app.pkg) || !library || !!libraryError || adding || busy || scanning,
+                    onSelect: () => { void addToLibrary([app]); } }]),
                   { label: 'Uninstall', danger: true, disabled: busy || adding || scanning || queuedPackages.has(app.pkg),
                     onSelect: () => setSelected(app) },
                 ]} />

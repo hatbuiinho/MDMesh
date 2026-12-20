@@ -38,6 +38,9 @@ import com.hmdm.persistence.domain.Application;
 
 public interface ApplicationMapper {
 
+    @Select("SELECT 1 FROM pg_advisory_xact_lock(#{customerId}, hashtext(#{pkg}))")
+    int lockSelectionMetadata(@Param("customerId") int customerId, @Param("pkg") String pkg);
+
     String SELECT_BASE =
             "SELECT applications.*, customers.name AS customerName, customers.master AS commonApplication, " +
                     "applicationVersions.version, applicationVersions.versionCode, applicationVersions.url," +

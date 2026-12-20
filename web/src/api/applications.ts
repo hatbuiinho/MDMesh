@@ -69,6 +69,11 @@ export async function saveAndroidApplication(app: Partial<Application>): Promise
   return apiClient.put<Application>('/private/applications/android', app);
 }
 
+/** Register only the package metadata needed by a configuration policy picker. */
+export function registerSelectionMetadata(name: string, pkg: string): Promise<Application> {
+  return apiClient.post<Application>('/private/applications/selection', { name, pkg });
+}
+
 export async function listApplications(value?: string): Promise<Application[]> {
   const v = value?.trim();
   const path = v

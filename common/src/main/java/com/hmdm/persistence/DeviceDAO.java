@@ -154,7 +154,7 @@ public class DeviceDAO extends AbstractDAO<Device> {
 
     public List<ApplicationSetting> getDeviceApplicationSettings(int deviceId) {
         final Device dbDevice
-                = getSingleRecord(() -> this.mapper.getDeviceById(deviceId), SecurityException::onDeviceAccessViolation);
+                = getSingleRecord(() -> getScopedDeviceById(deviceId), SecurityException::onDeviceAccessViolation);
         if (dbDevice != null) {
             final List<ApplicationSetting> deviceAppSettings
                     = this.applicationSettingDAO.getApplicationSettingsByDeviceId(dbDevice.getId());
@@ -167,35 +167,37 @@ public class DeviceDAO extends AbstractDAO<Device> {
     public void removeDeviceById(Integer id) {
         updateById(
                 id,
-                this.mapper::getDeviceById,
+                this::getScopedDeviceById,
                 device -> this.mapper.removeDevice(device.getId()),
                 SecurityException::onDeviceAccessViolation
         );
     }
 
     public void updateDeviceConfiguration(Integer deviceId, Integer configurationId) {
+        checkTargetConfiguration(configurationId, deviceId);
         updateById(
                 deviceId,
-                this.mapper::getDeviceById,
+                this::getScopedDeviceById,
                 device -> this.mapper.updateDeviceConfiguration(device.getId(), configurationId),
                 SecurityException::onDeviceAccessViolation
         );
     }
 
     public Device getDeviceByNumber(String number) {
-        return getSingleRecord(() -> this.mapper.getDeviceByNumber(number), SecurityException::onDeviceAccessViolation);
+        return getSingleRecord(() -> checkScope(this.mapper.getDeviceByNumber(number)), SecurityException::onDeviceAccessViolation);
     }
 
     public Device getDeviceByNumberIgnoreCase(String number) {
-        return getSingleRecord(() -> this.mapper.getDeviceByNumberIgnoreCase(number), SecurityException::onDeviceAccessViolation);
+        return getSingleRecord(() -> checkScope(this.mapper.getDeviceByNumberIgnoreCase(number)), SecurityException::onDeviceAccessViolation);
     }
 
     @Transactional
     public void insertDevice(Device device) {
+        checkTargetConfiguration(device.getConfigurationId(), device.getId());
         insertRecord(device, d -> {
             d.updateFastSearch(fastSearchChars);
             this.mapper.insertDevice(d);
-            if (d.getGroups() != null && !d.getGroups().isEmpty()) {
+            if (!SecurityContext.get().isConfigurationScoped() && d.getGroups() != null && !d.getGroups().isEmpty()) {
                 this.mapper.insertDeviceGroups(
                         d.getId(), d.getGroups().stream().map(LookupItem::getId).collect(Collectors.toList())
                 );
@@ -213,24 +215,46 @@ public class DeviceDAO extends AbstractDAO<Device> {
      */
     @Transactional
     public void updateDevice(Device device) {
-        updateById(device.getId(), this.mapper::getDeviceById, dbDevice -> {
+        checkTargetConfiguration(device.getConfigurationId(), device.getId());
+        updateById(device.getId(), this::getScopedDeviceById, dbDevice -> {
             device.setCustomerId(dbDevice.getCustomerId());
             device.updateFastSearch(fastSearchChars);
 
             final Integer currentUserId = SecurityContext.get().getCurrentUser().get().getId();
             this.mapper.updateDevice(device);
-            this.mapper.removeDeviceGroupsByDeviceId(currentUserId, device.getCustomerId(), device.getId());
-            if (device.getGroups() != null && !device.getGroups().isEmpty()) {
-                this.mapper.insertDeviceGroups(
-                        device.getId(), device.getGroups().stream().map(LookupItem::getId).collect(Collectors.toList())
-                );
+            if (!SecurityContext.get().isConfigurationScoped()) {
+                this.mapper.removeDeviceGroupsByDeviceId(currentUserId, device.getCustomerId(), device.getId());
+                if (device.getGroups() != null && !device.getGroups().isEmpty()) {
+                    this.mapper.insertDeviceGroups(
+                            device.getId(), device.getGroups().stream().map(LookupItem::getId).collect(Collectors.toList())
+                    );
+                }
             }
             this.eventService.fireEvent(new DeviceInfoUpdatedEvent(device.getId()));
         }, SecurityException::onDeviceAccessViolation);
     }
 
+    private Device checkScope(Device device) {
+        if (device != null && SecurityContext.get().isConfigurationScoped() &&
+                !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
+            throw SecurityException.onDeviceAccessViolation(device);
+        }
+        return device;
+    }
+
+    private Device getScopedDeviceById(Integer id) {
+        return checkScope(this.mapper.getDeviceById(id));
+    }
+
+    private void checkTargetConfiguration(Integer configurationId, Integer deviceId) {
+        if (SecurityContext.get().isConfigurationScoped() &&
+                !SecurityContext.get().allowsConfiguration(configurationId)) {
+            throw SecurityException.onCustomerDataAccessViolation(deviceId == null ? 0 : deviceId, "device configuration");
+        }
+    }
+
     public Device getDeviceById(Integer deviceId) {
-        return getSingleRecord(() -> this.mapper.getDeviceById(deviceId), SecurityException::onDeviceAccessViolation);
+        return getSingleRecord(() -> getScopedDeviceById(deviceId), SecurityException::onDeviceAccessViolation);
     }
 
     /**
@@ -283,7 +307,7 @@ public class DeviceDAO extends AbstractDAO<Device> {
     public void updateDeviceDescription(Integer deviceId, String newDeviceDescription) {
         updateById(
                 deviceId,
-                this.mapper::getDeviceById,
+                this::getScopedDeviceById,
                 device -> this.mapper.updateDeviceDescription(deviceId, newDeviceDescription),
                 SecurityException::onDeviceAccessViolation
         );

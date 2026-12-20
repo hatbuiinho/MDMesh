@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { appCategory, saveAndroidApplication, type AppCategory, type Application } from '../api/applications';
+import { appCategory, registerSelectionMetadata, type AppCategory, type Application } from '../api/applications';
 import { getPlayStatus, searchPlay, type PlayApp, type PlayStatus } from '../api/playstore';
 import { Modal } from '../ui/Modal';
+import { useAuth } from '../auth/AuthContext';
+import { isConfigurationScoped } from '../api/auth';
 
 const CAT_LABEL: Record<AppCategory, string> = {
   uploaded: 'Uploaded',
@@ -28,6 +30,8 @@ export function AppPicker({
   enablePlaySearch?: boolean;
   onLibraryAppAdded?: (app: Application) => void;
 }) {
+  const { user } = useAuth();
+  const scoped = isConfigurationScoped(user);
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [source, setSource] = useState<'library' | 'play'>('library');
@@ -115,13 +119,7 @@ export function AppPicker({
     setPlayError(null);
     try {
       const existing = apps.find((item) => item.pkg === app.packageName);
-      const saved = existing ?? await saveAndroidApplication({
-        name: app.name,
-        pkg: app.packageName,
-        version: '0',
-        versionCode: 0,
-        type: 'app',
-      });
+      const saved = existing ?? await registerSelectionMetadata(app.name, app.packageName);
       if (!existing) onLibraryAppAdded?.(saved);
       onAdd([saved]);
       onClose();
@@ -189,7 +187,7 @@ export function AppPicker({
         </> : <>
           {!playStatus ? <div className="cfg-empty" role="status">Connecting to Play Store…</div>
             : !playStatus.enabled || !playStatus.available || playStatus.linked === false ? <div className="banner banner-alert">
-              {playStatus.message || 'Play Store integration is not ready.'} <a href="/apps">Set up Play Store in Apps</a>.
+              {playStatus.message || 'Play Store integration is not ready.'} {!scoped && <a href="/apps">Set up Play Store in Apps</a>}.
             </div>
               : <>
                 <div className="picker-top">

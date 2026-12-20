@@ -37,6 +37,8 @@ import com.hmdm.persistence.UserDAO;
 import com.hmdm.persistence.domain.User;
 import com.hmdm.persistence.domain.UserRole;
 import com.hmdm.rest.json.Response;
+import com.hmdm.rest.json.LookupItem;
+import com.hmdm.persistence.domain.Configuration;
 import com.hmdm.security.SecurityContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -127,6 +129,10 @@ public class UserResource {
         return SecurityContext.get().getCurrentUser().map(u -> {
             User userDetails = userDAO.getUserDetails(u.getId());
             userDetails.setPassword(null);
+            userDetails.setAuthToken(null);
+            userDetails.setPasswordResetToken(null);
+            userDetails.setTwoFactorSecret(null);
+            userDetails.setAuthData(null);
 
             return Response.OK(userDetails);
         }).orElse(Response.OK(null));
@@ -160,6 +166,9 @@ public class UserResource {
                     userDetails.forEach(u -> {
                         u.setPassword(null);
                         u.setAuthToken(null);
+                        u.setPasswordResetToken(null);
+                        u.setTwoFactorSecret(null);
+                        u.setAuthData(null);
                         u.setEditable(!u.getId().equals(currentUser.getId()));
                     });
                     return Response.OK(userDetails);
@@ -184,7 +193,7 @@ public class UserResource {
                 return Response.PERMISSION_DENIED();
             }
 
-            User dbUser = userDAO.findByLoginOrEmail(user.getLogin());
+            User dbUser = userDAO.findByLoginOrEmail(u.getLogin());
             return updatePassword(dbUser, user);
 
         }).orElse(Response.PERMISSION_DENIED());
@@ -205,6 +214,39 @@ public class UserResource {
                 return Response.PERMISSION_DENIED();
             }
             try {
+                UserRole role = userDAO.findAllUserRoles().stream()
+                        .filter(candidate -> user.getUserRole() != null && candidate.getId().equals(user.getUserRole().getId()))
+                        .findFirst().orElse(null);
+                if (role == null) return Response.PERMISSION_DENIED();
+                if (user.getId() != null) {
+                    User existing = userDAO.getUserDetails(user.getId());
+                    if (existing == null || (!u.isSuperAdmin() && existing.isSuperAdmin())) return Response.PERMISSION_DENIED();
+                    user.setPasswordReset(existing.isPasswordReset());
+                    user.setAuthData(existing.getAuthData());
+                    user.setTwoFactorSecret(existing.getTwoFactorSecret());
+                    user.setTwoFactorAccepted(existing.isTwoFactorAccepted());
+                }
+                user.setCustomerId(u.getCustomerId());
+                user.setUserRole(role);
+                if ("Configuration Manager".equals(role.getName())) {
+                    user.setAllConfigAvailable(false);
+                    user.setAllDevicesAvailable(true);
+                }
+                if (!user.isAllConfigAvailable()) {
+                    if (user.getConfigurations() == null || user.getConfigurations().isEmpty()) {
+                        if ("Configuration Manager".equals(role.getName())) return Response.ERROR("Select at least one configuration.");
+                    } else {
+                        List<LookupItem> assigned = new ArrayList<>();
+                        for (LookupItem item : user.getConfigurations()) {
+                            Configuration config = item == null ? null : unsecureDAO.getConfigurationById(item.getId());
+                            if (config == null || config.getCustomerId() != u.getCustomerId()) return Response.PERMISSION_DENIED();
+                            if (assigned.stream().noneMatch(c -> c.getId() == config.getId())) {
+                                assigned.add(new LookupItem(config.getId(), config.getName()));
+                            }
+                        }
+                        user.setConfigurations(assigned);
+                    }
+                }
                 String userEmail = user.getEmail();
                 if (userEmail != null && !userEmail.equals("")) {
                     User dbUser = unsecureDAO.findByEmail(userEmail);
@@ -221,7 +263,7 @@ public class UserResource {
                         return Response.ERROR("error.duplicate.login");
                     }
                     // Password is required for new users only
-                    if (user.getNewPassword() == null) {
+                    if (user.getNewPassword() == null || user.getNewPassword().isEmpty()) {
                         logger.warn("Failed to create user {}: empty password", user.getLogin());
                         return Response.ERROR("error.password.empty");
                     }
@@ -303,6 +345,7 @@ public class UserResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response updateUserDetails(User user) {
         return SecurityContext.get().getCurrentUser().map(u -> {
+            if (!u.getId().equals(user.getId()) && !u.isSuperAdmin() && !userDAO.isOrgAdmin(u)) return Response.PERMISSION_DENIED();
             User dbUser = userDAO.getUserDetails(user.getId());
             if (dbUser == null) {
                 return Response.ERROR("error.user.not.found");

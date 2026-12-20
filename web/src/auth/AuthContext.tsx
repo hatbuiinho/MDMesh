@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { apiClient } from '../api/client';
 import {
   login as apiLogin,
   logout as apiLogout,
@@ -50,6 +51,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener('mdmesh-session-expired', expired);
     return () => window.removeEventListener('mdmesh-session-expired', expired);
   }, []);
+
+  const userId = user?.passwordReset || user?.twoFactor ? undefined : user?.id;
+  useEffect(() => {
+    if (userId == null) return;
+    let active = true;
+    const refreshUser = () => {
+      void apiClient.get<AuthUser>('/private/users/current').then((current) => {
+        if (!active || !current || current.id !== userId) return;
+        setUser(current);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(current)); } catch { /* non-fatal */ }
+      }).catch(() => undefined);
+    };
+    refreshUser();
+    window.addEventListener('focus', refreshUser);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshUser);
+    };
+  }, [userId]);
 
   const signIn = useCallback(async (username: string, password: string) => {
     const u = await apiLogin(username, password);

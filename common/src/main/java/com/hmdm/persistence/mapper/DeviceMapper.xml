@@ -143,6 +143,10 @@
         LEFT JOIN groups ON deviceGroups.groupId = groups.id
         LEFT JOIN userDeviceGroupsAccess access ON groups.id = access.groupId AND access.userId = users.id
         WHERE devices.customerId = #{customerId}
+        AND (users.allConfigAvailable = TRUE OR EXISTS (
+            SELECT 1 FROM userConfigurationAccess configAccess
+            WHERE configAccess.userId = users.id AND configAccess.configurationId = devices.configurationId
+        ))
         AND (users.allDevicesAvailable = TRUE OR NOT access.id IS NULL)
         <if test="value != null &amp;&amp; !fastSearch">
             AND (
@@ -286,6 +290,10 @@
         LEFT JOIN groups ON deviceGroups.groupId = groups.id
         LEFT JOIN userDeviceGroupsAccess access ON groups.id = access.groupId AND access.userId = users.id
         WHERE devices.customerId = #{customerId}
+        AND (users.allConfigAvailable = TRUE OR EXISTS (
+            SELECT 1 FROM userConfigurationAccess configAccess
+            WHERE configAccess.userId = users.id AND configAccess.configurationId = devices.configurationId
+        ))
         AND (users.allDevicesAvailable = TRUE OR NOT access.id IS NULL)
         <if test="value != null &amp;&amp; !fastSearch">
             AND (
@@ -409,6 +417,10 @@
         <if test="maxOnlineTime != null">
             AND devices.lastUpdate &lt; #{maxOnlineTime}
         </if>
+        AND (users.allConfigAvailable = TRUE OR EXISTS (
+            SELECT 1 FROM userConfigurationAccess configAccess
+            WHERE configAccess.userId = users.id AND configAccess.configurationId = devices.configurationId
+        ))
         AND (users.allDevicesAvailable = TRUE OR NOT access.id IS NULL);
     </select>
 
@@ -443,6 +455,10 @@
         <if test="configIds != null">
             AND configurations.id IN (#{configIds})
         </if>
+        AND (users.allConfigAvailable = TRUE OR EXISTS (
+            SELECT 1 FROM userConfigurationAccess configAccess
+            WHERE configAccess.userId = users.id AND configAccess.configurationId = devices.configurationId
+        ))
         AND (users.allDevicesAvailable = TRUE OR NOT access.id IS NULL)
         GROUP BY configurations.id
         ORDER BY counter DESC
@@ -492,6 +508,10 @@
                  FROM devices
                           INNER JOIN users ON users.id = #{userId}
                  WHERE devices.customerId = #{customerId}
+                   AND (users.allConfigAvailable = TRUE OR EXISTS (
+            SELECT 1 FROM userConfigurationAccess configAccess
+            WHERE configAccess.userId = users.id AND configAccess.configurationId = devices.configurationId
+        ))
                    AND (users.allDevicesAvailable = TRUE
                      OR
                         EXISTS(SELECT 1

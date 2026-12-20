@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { isConfigurationScoped } from '../api/auth';
 import { useTheme } from './theme';
 import { preloadRoute } from './routePrefetch';
 import {
@@ -92,7 +93,7 @@ export function AppShell({
           </span>
         </div>
         <nav className="nav">
-          {NAV.map(({ to, label, Icon }) => (
+          {NAV.filter((entry) => !isConfigurationScoped(user) || entry.to !== "/apps").map(({ to, label, Icon }) => (
             <NavLink
               key={to}
               to={to}

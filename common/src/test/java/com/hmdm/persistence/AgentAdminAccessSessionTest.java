@@ -25,6 +25,20 @@ public class AgentAdminAccessSessionTest {
         when(cookie.getAttribute(AgentAdminSessionDAO.SESSION_ATTRIBUTE)).thenReturn("active-family");when(sessions.active("active-family",user)).thenReturn(true);
         filter.doFilter(request,response,chain);verify(chain).doFilter(request,response);verifyNoInteractions(response);
     }
+    @Test public void updatedScopeOverridesOldSessionAndBlocksGlobalOperations() throws Exception {
+        User updated = new User();
+        updated.setId(7);
+        updated.setCustomerId(1);
+        updated.setAuthToken("valid-version");
+        updated.setAllConfigAvailable(false);
+        when(users.getUserDetails(7)).thenReturn(updated);
+        when(request.getContextPath()).thenReturn("");
+        when(request.getRequestURI()).thenReturn("/rest/private/users/all");
+        when(request.getMethod()).thenReturn("GET");
+        filter.doFilter(request,response,chain);
+        verify(response).sendError(403);
+        verifyNoInteractions(chain);
+    }
     @Test public void legacyBrowserCookieDoesNotNeedAgentRefreshFamily() throws Exception {
         filter.doFilter(request,response,chain);verify(chain).doFilter(request,response);verifyNoInteractions(sessions,response);
     }

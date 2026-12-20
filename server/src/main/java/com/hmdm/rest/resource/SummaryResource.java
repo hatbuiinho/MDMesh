@@ -25,6 +25,7 @@ import com.hmdm.persistence.DeviceDAO;
 import com.hmdm.persistence.domain.DeviceSummaryRequest;
 import com.hmdm.persistence.domain.SummaryConfigItem;
 import com.hmdm.rest.json.Response;
+import com.hmdm.security.SecurityContext;
 import com.hmdm.rest.json.SummaryResponse;
 import com.hmdm.service.DeviceApplicationsStatus;
 import io.swagger.annotations.Api;
@@ -85,7 +86,9 @@ public class SummaryResource {
             return Response.INTERNAL_ERROR();
         }
 
-        summaryResponse.setDevicesTotal(deviceDAO.getTotalDevicesCount());
+        summaryResponse.setDevicesTotal(SecurityContext.get().isConfigurationScoped()
+                ? deviceDAO.getTotalDevicesCount(SecurityContext.get().getCurrentUser().get(), null, null, null, null, null, null)
+                : deviceDAO.getTotalDevicesCount());
         summaryResponse.setDevicesEnrolled(deviceDAO.countEnrolled(0l));
         summaryResponse.setDevicesEnrolledLastMonth(deviceDAO.countEnrolled(
                 System.currentTimeMillis() - 30 * 86400 * 1000l));

@@ -170,6 +170,9 @@ public class AgentResource {
             }
             // Keep the existing registration, configuration and history when re-enrolling.
             if (device != null) {
+                if (token.getScopedUserId() != null && !java.util.Objects.equals(token.getConfigurationId(), device.getConfigurationId())) {
+                    return Response.PERMISSION_DENIED();
+                }
                 deviceId = device.getNumber();
             } else {
                 device = unsecureDAO.createNewDeviceForToken(

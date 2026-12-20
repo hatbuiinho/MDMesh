@@ -204,6 +204,26 @@ public class ApplicationResource {
     }
 
     // =================================================================================================================
+    @ApiOperation("Register application metadata for configuration selection")
+    @Path("/selection")
+    @POST
+    @Consumes(MediaType.APPLICATION_JSON)
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response registerSelectionMetadata(Application request) {
+        if (!SecurityContext.get().hasPermission("configurations") ||
+                !SecurityContext.get().hasPermission("applications") ||
+                (!SecurityContext.get().isConfigurationScoped() && !SecurityContext.get().hasPermission("edit_applications"))) {
+            return Response.PERMISSION_DENIED();
+        }
+        if (SecurityContext.get().isConfigurationScoped() &&
+                SecurityContext.get().getCurrentUser().map(user -> user.getConfigurations() == null ||
+                        user.getConfigurations().isEmpty()).orElse(true)) return Response.PERMISSION_DENIED();
+        if (request == null || request.getPkg() == null || !request.getPkg().matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") ||
+                request.getPkg().length() > 255 || request.getName() == null || request.getName().trim().isEmpty() ||
+                request.getName().length() > 255) return Response.ERROR("Invalid application metadata.");
+        return Response.OK(applicationDAO.registerSelectionMetadata(request.getPkg(), request.getName().trim()));
+    }
+
     @ApiOperation(
             value = "Create or update Android application",
             notes = "Create a new Android application (if id is not provided) or update existing one otherwise."

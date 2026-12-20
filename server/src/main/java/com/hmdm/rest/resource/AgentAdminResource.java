@@ -139,6 +139,9 @@ public class AgentAdminResource {
         // customer's settings default. Validate ownership — a token must not be able to place a
         // device into another customer's configuration.
         Integer configurationId = body == null ? null : body.getConfigurationId();
+        if (SecurityContext.get().isConfigurationScoped() && !SecurityContext.get().allowsConfiguration(configurationId)) {
+            return Response.PERMISSION_DENIED();
+        }
         if (configurationId != null) {
             com.hmdm.persistence.domain.Configuration cfg = unsecureDAO.getConfigurationById(configurationId);
             if (cfg == null || cfg.getCustomerId() != customerId.get()) {
@@ -151,6 +154,7 @@ public class AgentAdminResource {
         token.setToken(UUID.randomUUID().toString());
         token.setCustomerId(customerId.get());
         token.setConfigurationId(configurationId);
+        if (SecurityContext.get().isConfigurationScoped()) token.setScopedUserId(SecurityContext.get().getCurrentUser().get().getId());
         token.setUsed(false);
         token.setCreatedAt(now);
         token.setExpiresAt(now + DEFAULT_TOKEN_TTL_MILLIS);
@@ -179,7 +183,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.DEVICE_NOT_FOUND_ERROR();
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         int queued = configAppInstaller.enqueueConfigApps(device);
@@ -210,7 +214,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
 
@@ -269,7 +273,7 @@ public class AgentAdminResource {
         for (Integer id : req.getDeviceIds()) {
             if (id == null) { continue; }
             Device device = unsecureDAO.getDeviceById(id);
-            if (device == null || device.getCustomerId() != customerId.get()) {
+            if (device == null || device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
                 skipped.add(id);
                 continue;
             }
@@ -306,7 +310,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         return Response.OK(commandDAO.getState(deviceId));
@@ -322,7 +326,7 @@ public class AgentAdminResource {
         if (!customerId.isPresent()) return Response.PERMISSION_DENIED();
         Device device = unsecureDAO.getDeviceByNumber(deviceId);
         if (device == null) return Response.ERROR("error.agent.device.unknown");
-        if (device.getCustomerId() != customerId.get()) return Response.PERMISSION_DENIED();
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
         return Response.OK(AgentCapabilityTokens.flatten(commandDAO.getDeviceCapabilities(deviceId)));
     }
 
@@ -336,7 +340,7 @@ public class AgentAdminResource {
         if (!customerId.isPresent()) return Response.PERMISSION_DENIED();
         Device device = unsecureDAO.getDeviceByNumber(deviceId);
         if (device == null) return Response.ERROR("error.agent.device.unknown");
-        if (device.getCustomerId() != customerId.get()) return Response.PERMISSION_DENIED();
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
 
         ConfigStatusView v = new ConfigStatusView();
         v.setConfigurationId(device.getConfigurationId());
@@ -373,6 +377,7 @@ public class AgentAdminResource {
         Map<Integer, ConfigSyncSummary> out = new LinkedHashMap<>();
         for (DeviceSyncRow row : commandDAO.listDevicesForSync(customerId.get())) {
             Integer cfgId = row.getConfigurationId();
+            if (!SecurityContext.get().allowsConfiguration(cfgId)) continue;
             ConfigSyncSummary s = out.computeIfAbsent(cfgId, id -> { ConfigSyncSummary x = new ConfigSyncSummary(); x.setConfigurationId(id); return x; });
             s.setTotal(s.getTotal() + 1);
             String current = null;
@@ -419,7 +424,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         com.hmdm.persistence.domain.DeviceState s = commandDAO.getState(deviceId);
@@ -449,7 +454,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         long sinceMillis = since == null ? 0L : since;
@@ -474,7 +479,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         long sinceMillis = since == null ? 0L : since;
@@ -492,7 +497,7 @@ public class AgentAdminResource {
         if (!customerId.isPresent()) return Response.PERMISSION_DENIED();
         Device device = unsecureDAO.getDeviceByNumber(deviceId);
         if (device == null) return Response.ERROR("error.agent.device.unknown");
-        if (device.getCustomerId() != customerId.get()) return Response.PERMISSION_DENIED();
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
         AgentCommand command = commandDAO.findByDeviceAndId(deviceId, commandId);
         return command == null ? Response.ERROR("error.agent.command.unknown") : Response.OK(CommandHistoryView.from(command));
     }
@@ -507,7 +512,7 @@ public class AgentAdminResource {
         if (!customerId.isPresent()) return Response.PERMISSION_DENIED();
         Device device = unsecureDAO.getDeviceByNumber(deviceId);
         if (device == null) return Response.ERROR("error.agent.device.unknown");
-        if (device.getCustomerId() != customerId.get()) return Response.PERMISSION_DENIED();
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
         AgentCommand latest = commandDAO.findLatestCompletedOfType(deviceId, "apps.scan");
         return Response.OK(latest == null ? null : CommandHistoryView.from(latest));
     }
@@ -529,7 +534,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         long sinceMillis = since == null ? 0L : since;
@@ -555,7 +560,7 @@ public class AgentAdminResource {
         if (device == null) {
             return Response.ERROR("error.agent.device.unknown");
         }
-        if (device.getCustomerId() != customerId.get()) {
+        if (device.getCustomerId() != customerId.get() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) {
             return Response.PERMISSION_DENIED();
         }
         wakeHub.wake(deviceId, "commands");

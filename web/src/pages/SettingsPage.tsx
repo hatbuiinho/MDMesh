@@ -5,7 +5,8 @@ import { useAuth } from '../auth/AuthContext';
 import { useTheme } from '../ui/theme';
 import { listConfigurations, type ConfigurationSummary } from '../api/configurations';
 import { API_BASE } from '../api/client';
-import { fetchAuthOptions } from '../api/auth';
+import { canManageUsers, fetchAuthOptions, isConfigurationScoped } from '../api/auth';
+import { UsersPanel } from '../components/UsersPanel';
 import { RolloutPanel } from '../components/RolloutPanel';
 import { orDash } from '../ui/format';
 
@@ -89,9 +90,15 @@ export function SettingsPage() {
           </div>
           <div className="set-row">
             <span className="k">Role</span>
-            <span className="v">{user?.superAdmin ? 'Super admin' : 'Admin'}</span>
+            <span className="v">{user?.userRole?.name ?? (user?.superAdmin ? 'Super admin' : 'Admin')}</span>
           </div>
+          {isConfigurationScoped(user) && <div className="set-row">
+            <span className="k">Assigned configurations</span>
+            <span className="v">{user?.configurations?.map((config) => config.name).join(', ') || 'No configurations assigned'}</span>
+          </div>}
         </section>
+
+        {user && canManageUsers(user) && <UsersPanel currentUserId={user.id} />}
 
         {/* Server & connection */}
         <section className="panel">
@@ -118,9 +125,9 @@ export function SettingsPage() {
         </section>
 
         {/* Staged agent-APK rollout (renders itself only when there's an apk to roll out or an active rollout) */}
-        <div id="rollout-anchor">
+        {!isConfigurationScoped(user) && <div id="rollout-anchor">
           <RolloutPanel />
-        </div>
+        </div>}
 
         {/* Enrollment defaults */}
         <section className="panel">

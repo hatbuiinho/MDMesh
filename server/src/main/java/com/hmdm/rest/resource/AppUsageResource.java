@@ -52,7 +52,7 @@ public class AppUsageResource {
                            @QueryParam("from") String from, @QueryParam("to") String to) {
         Integer customer=customer(); if (customer==null) return Response.PERMISSION_DENIED();
         if (!SecurityContext.get().hasPermission("configurations")) return Response.PERMISSION_DENIED();
-        if (configurationId!=null && !canAccess(configurationId)) return Response.PERMISSION_DENIED();
+        if ((configurationId==null && SecurityContext.get().isConfigurationScoped()) || (configurationId!=null && !canAccess(configurationId))) return Response.PERMISSION_DENIED();
         try { LocalDate.parse(from); LocalDate.parse(to); }
         catch (Exception e) { return Response.ERROR("from/to must use YYYY-MM-DD"); }
         return Response.OK(dao.report(customer, configurationId, from, to));
@@ -79,7 +79,7 @@ public class AppUsageResource {
                                  @QueryParam("from") String from, @QueryParam("to") String to) {
         Integer customer=customer(); if (customer==null) return Response.PERMISSION_DENIED();
         Device device=unsecure.getDeviceByNumber(number);
-        if (device==null || device.getCustomerId()!=customer.intValue()) return Response.PERMISSION_DENIED();
+        if (device==null || device.getCustomerId()!=customer.intValue() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
         LocalDate start, end;
         try { start=LocalDate.parse(from); end=LocalDate.parse(to); }
         catch (Exception e) { return Response.ERROR("from/to must use YYYY-MM-DD"); }
@@ -92,7 +92,7 @@ public class AppUsageResource {
     public Response grant(@PathParam("number") String number, GrantRequest body) {
         Integer customer=customer(); if (customer==null || !SecurityContext.get().hasPermission("edit_devices")) return Response.PERMISSION_DENIED();
         Device device=unsecure.getDeviceByNumber(number);
-        if (device==null || device.getCustomerId()!=customer.intValue()) return Response.PERMISSION_DENIED();
+        if (device==null || device.getCustomerId()!=customer.intValue() || !SecurityContext.get().allowsConfiguration(device.getConfigurationId())) return Response.PERMISSION_DENIED();
         if (body==null || body.packageName==null || !PKG.matcher(body.packageName).matches() || body.extraMinutes==null || body.extraMinutes<1 || body.extraMinutes>1440)
             return Response.ERROR("Invalid package or extra minutes (1-1440).");
         long expires;

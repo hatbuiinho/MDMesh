@@ -33,8 +33,8 @@ import org.apache.ibatis.annotations.Update;
  */
 public interface AgentEnrollmentTokenMapper {
 
-    @Insert({"INSERT INTO agentEnrollmentToken (token, customerId, used, createdAt, expiresAt, configurationId) " +
-            "VALUES (#{token}, #{customerId}, #{used}, #{createdAt}, #{expiresAt}, #{configurationId})"})
+    @Insert({"INSERT INTO agentEnrollmentToken (token, customerId, used, createdAt, expiresAt, configurationId, scopedUserId) " +
+            "VALUES (#{token}, #{customerId}, #{used}, #{createdAt}, #{expiresAt}, #{configurationId}, #{scopedUserId})"})
     @SelectKey(statement = "SELECT currval('agentenrollmenttoken_id_seq')", keyColumn = "id", keyProperty = "id",
             before = false, resultType = int.class)
     void insert(AgentEnrollmentToken token);
@@ -48,7 +48,10 @@ public interface AgentEnrollmentTokenMapper {
      * keeps N concurrent enrolls with one token from creating N device rows.
      */
     @Update({"UPDATE agentEnrollmentToken SET used = true " +
-            "WHERE id = #{id} AND used = false AND (expiresAt IS NULL OR expiresAt > #{now})"})
+            "WHERE id = #{id} AND used = false AND (expiresAt IS NULL OR expiresAt > #{now}) " +
+            "AND (scopedUserId IS NULL OR EXISTS (SELECT 1 FROM users u JOIN userConfigurationAccess a ON a.userId=u.id " +
+            "WHERE u.id=agentEnrollmentToken.scopedUserId AND u.customerId=agentEnrollmentToken.customerId " +
+            "AND a.configurationId=agentEnrollmentToken.configurationId))"})
     int claim(@Param("id") Integer id, @Param("now") long now);
 
     /**

@@ -27,11 +27,19 @@ export interface AuthUser {
   twoFactor?: boolean;
   superAdmin?: boolean;
   singleCustomer?: boolean;
+  allConfigAvailable?: boolean;
+  configurations?: { id: number; name: string }[];
   userRole?: {
+    id?: number;
+    name?: string;
     superAdmin?: boolean;
     permissions?: { name: string }[];
   };
 }
+
+export const isConfigurationScoped = (user?: AuthUser | null) => user?.allConfigAvailable === false;
+export const canManageUsers = (user?: AuthUser | null) =>
+  !isConfigurationScoped(user) && !!(user?.superAdmin || user?.userRole?.superAdmin || user?.userRole?.id === 2);
 
 export interface AuthOptions {
   signup: boolean;

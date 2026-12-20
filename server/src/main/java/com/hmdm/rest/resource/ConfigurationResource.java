@@ -184,7 +184,7 @@ public class ConfigurationResource {
                 return Response.DUPLICATE_ENTITY("error.duplicate.configuration");
             } else {
                 if (id == null) {
-                    if (!SecurityContext.get().hasPermission("add_config")) {
+                    if (SecurityContext.get().isConfigurationScoped() || !SecurityContext.get().hasPermission("add_config")) {
                         log.error("Unauthorized attempt to create the configuration " + configuration.getId() +
                                 "by user " + SecurityContext.get().getCurrentUserName());
                         return Response.PERMISSION_DENIED();
@@ -255,7 +255,7 @@ public class ConfigurationResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Path("/copy")
     public Response copyConfiguration(Configuration configuration) {
-        if (!SecurityContext.get().hasPermission("copy_config") ||
+        if (SecurityContext.get().isConfigurationScoped() || !SecurityContext.get().hasPermission("copy_config") ||
                 !configurationDAO.hasConfigurationAccess(configuration.getId())) {
             log.error("Unauthorized attempt to copy the configuration " + configuration.getId());
             return Response.PERMISSION_DENIED();
@@ -291,7 +291,7 @@ public class ConfigurationResource {
     @Path("/{id}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response removeConfiguration(@PathParam("id") @ApiParam("Configuration ID") Integer id) {
-        if (!SecurityContext.get().hasPermission("copy_config") ||
+        if (SecurityContext.get().isConfigurationScoped() || !SecurityContext.get().hasPermission("copy_config") ||
                 !configurationDAO.hasConfigurationAccess(id)) {
             log.error("Unauthorized attempt to delete the configuration " + id);
             return Response.PERMISSION_DENIED();

@@ -69,6 +69,7 @@ public class AuthFilter implements Filter {
                 ((HttpServletResponse)servletResponse).sendError(403);
                 return;
             }
+            if (!allowScopedRequest(user, servletRequest, servletResponse)) return;
             filterChain.doFilter(servletRequest, servletResponse);
             return;
         }
@@ -105,7 +106,7 @@ public class AuthFilter implements Filter {
         try {
             SecurityContext.init(currentUser);
             User dbUser = userDAO.getUserDetails(currentUser.getId());
-            if (dbUser.isPasswordReset() || dbUser.getAuthToken() == null || currentUser.getAuthToken() == null ||
+            if (dbUser == null || dbUser.isPasswordReset() || dbUser.getAuthToken() == null || currentUser.getAuthToken() == null ||
                     !currentUser.getAuthToken().equals(dbUser.getAuthToken())) {
                 ((HttpServletResponse)servletResponse).sendError(403);
                 return;
@@ -119,9 +120,20 @@ public class AuthFilter implements Filter {
             // Changing user data in cookies may be used, for example, to elevate user's permissions to admin
             SecurityContext.release();
             SecurityContext.init(dbUser);
+            if (!allowScopedRequest(dbUser, servletRequest, servletResponse)) return;
             filterChain.doFilter(servletRequest, servletResponse);
         } finally {
             SecurityContext.release();
         }
+    }
+
+    private boolean allowScopedRequest(User user, ServletRequest request, ServletResponse response) throws IOException {
+        if (user.isAllConfigAvailable()) return true;
+        HttpServletRequest http = (HttpServletRequest) request;
+        String path = http.getRequestURI().substring(http.getContextPath().length());
+        String method = http.getMethod();
+        if (ScopedManagementRoutes.allows(method, path)) return true;
+        ((HttpServletResponse) response).sendError(403);
+        return false;
     }
 }

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppShell } from '../ui/AppShell';
+import { useAuth } from '../auth/AuthContext';
+import { isConfigurationScoped } from '../api/auth';
 import { useToast } from '../ui/toast';
 import {
   getConfigurations,
@@ -64,6 +66,8 @@ function cloneForNew(base: Configuration | null): Configuration {
 
 export function ConfigurationsPage() {
   const toast = useToast();
+  const { user } = useAuth();
+  const scoped = isConfigurationScoped(user);
   const [configs, setConfigs] = useState<Configuration[] | null>(null);
   const [apps, setApps] = useState<Application[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +126,7 @@ export function ConfigurationsPage() {
             setEditing(null);
             void load();
           }}
-          onDuplicate={() => {
+          onDuplicate={scoped ? undefined : () => {
             setEditing(cloneForNew(editing));
             setReadOnly(false);
           }}
@@ -135,9 +139,9 @@ export function ConfigurationsPage() {
     <AppShell title="Configurations">
       <div className="page-head">
         <h1>Configurations</h1>
-        <button className="btn btn-dark" onClick={() => setChooserOpen(true)}>
+        {!scoped && <button className="btn btn-dark" onClick={() => setChooserOpen(true)}>
           New configuration
-        </button>
+        </button>}
       </div>
 
       {error && <div className="banner banner-alert">{error}</div>}
@@ -155,7 +159,7 @@ export function ConfigurationsPage() {
       {configs === null ? (
         <div className="panel"><div className="empty"><span className="spin" /> Loading…</div></div>
       ) : configs.length === 0 ? (
-        <div className="panel"><div className="empty"><span className="label">No configurations</span>Create one to use as a device template.</div></div>
+        <div className="panel"><div className="empty"><span className="label">No configurations</span>{scoped ? "No configurations are assigned to your account." : "Create one to use as a device template."}</div></div>
       ) : (
         <div className="cfg-grid">
           {visibleConfigs.map((c) => (
@@ -169,8 +173,8 @@ export function ConfigurationsPage() {
                 setReadOnly(isLocked(c));
                 setEditing(c);
               }}
-              onCopy={() => setCopyOf(c)}
-              onDelete={() => void doDelete(c)}
+              onCopy={scoped ? undefined : () => setCopyOf(c)}
+              onDelete={scoped ? undefined : () => void doDelete(c)}
             />
           ))}
           {!visibleConfigs.length && <div className="panel empty">No configurations match these filters.</div>}
@@ -254,8 +258,8 @@ function ConfigCard({
   appName: string;
   sync?: ConfigSyncSummary;
   onEdit: () => void;
-  onCopy: () => void;
-  onDelete: () => void;
+  onCopy?: () => void;
+  onDelete?: () => void;
 }) {
   const appCount = (c.applications?.length ?? 0);
   return (
@@ -277,8 +281,8 @@ function ConfigCard({
       <SyncBar s={sync} />
       <div className="cfg-actions">
         <button className="btn btn-sm btn-primary" onClick={onEdit}>{locked ? 'View' : 'Edit'}</button>
-        <button className="btn btn-sm" onClick={onCopy}>{locked ? 'Use as template' : 'Copy'}</button>
-        {!locked && <button className="btn btn-sm btn-danger" onClick={onDelete}>Delete</button>}
+        {onCopy && <button className="btn btn-sm" onClick={onCopy}>{locked ? 'Use as template' : 'Copy'}</button>}
+        {!locked && onDelete && <button className="btn btn-sm btn-danger" onClick={onDelete}>Delete</button>}
       </div>
     </div>
   );
@@ -366,7 +370,7 @@ function ConfigEditor({
   deviceCount: number | null;
   onCancel: () => void;
   onSaved: () => void;
-  onDuplicate: () => void;
+  onDuplicate?: () => void;
 }) {
   const toast = useToast();
   const [draft, setDraft] = useState<Configuration>(() => ({ ...initial }));
@@ -527,7 +531,7 @@ function ConfigEditor({
         {dirty && <span className="cfg-unsaved">Unsaved changes</span>}
         <button className="btn" onClick={safeCancel} disabled={busy}>{readOnly ? 'Back' : 'Cancel'}</button>
         {readOnly ? (
-          <button className="btn btn-primary" onClick={onDuplicate}>Duplicate to edit</button>
+          onDuplicate && <button className="btn btn-primary" onClick={onDuplicate}>Duplicate to edit</button>
         ) : (
           <button className="btn btn-primary" onClick={requestSave} disabled={busy || !appsReady}>
             {busy ? 'Saving…' : !appsReady && !appsError ? 'Loading…' : 'Save'}
@@ -555,8 +559,7 @@ function ConfigEditor({
 
       {readOnly && (
         <div className="banner cfg-default-note">
-          This is a built-in default template — view only. Use <b>Duplicate to edit</b> to make
-          your own editable copy.
+          This is a built-in default template — view only. {onDuplicate && <>Use <b>Duplicate to edit</b> to make your own editable copy.</>}
         </div>
       )}
 

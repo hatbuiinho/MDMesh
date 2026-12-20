@@ -583,6 +583,24 @@ public class ApplicationDAO extends AbstractLinkedDAO<Application, ApplicationCo
         return getList(customerId -> this.mapper.findByPackageIdAndNewerVersion(customerId, pkg, version));
     }
 
+    @Transactional
+    public Application registerSelectionMetadata(String pkg, String name) {
+        int customerId = SecurityContext.get().getCurrentUser().get().getCustomerId();
+        this.mapper.lockSelectionMetadata(customerId, pkg);
+        Optional<Application> existing = findByPackageId(pkg).stream()
+                .filter(app -> app.getType() == null || app.getType() == ApplicationType.app)
+                .findFirst();
+        if (existing.isPresent()) return existing.get();
+
+        Application application = new Application();
+        application.setPkg(pkg);
+        application.setName(name);
+        application.setType(ApplicationType.app);
+        application.setVersion("0");
+        application.setVersionCode(0);
+        return findById(insertApplication(application));
+    }
+
     public List<Application> findByPackageId(String pkg) {
         return getList(customerId -> this.mapper.findByPackageId(customerId, pkg));
     }
