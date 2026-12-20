@@ -4,6 +4,7 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 
 /**
@@ -42,12 +43,16 @@ class DeviceOwnerApplicationAllowlist(
         // apps disappear from launcher queries. Prune packages that really no longer exist, and
         // discard stale ownership if another actor has made a managed package visible again. The
         // latter is important: otherwise the planner retains the package forever and never re-hides it.
-        managed.removeAll { !isInstalled(it) }
-        suspended.removeAll { !isInstalled(it) }
+        // Selective lists commonly include apps that are not installed yet. Query the installed
+        // flag even for hidden packages, rather than treating a hidden-state response as proof
+        // that an arbitrary selected package exists on this device.
+        val installed: (String) -> Boolean = if (blockedPackages != null) ::isPackageInstalled else ::isInstalled
+        managed.removeAll { !installed(it) }
+        suspended.removeAll { !installed(it) }
         if (enabled || blockedPackages != null) managed.removeAll { pkg ->
             !runCatching { dpm.isApplicationHidden(admin, pkg) }.getOrDefault(false)
         }
-        val launchable = launchablePackages() + blockedPackages.orEmpty().filter(::isInstalled)
+        val launchable = launchablePackages() + blockedPackages.orEmpty().filter(installed)
         val protected = protectedPackages()
         val plan = ApplicationAllowlistPlanner.plan(
             enabled = enabled,
@@ -66,7 +71,7 @@ class DeviceOwnerApplicationAllowlist(
             emptySet()
         }
         for (pkg in (suspended - desiredSuspended).sorted()) {
-            if (!isInstalled(pkg)) {
+            if (!installed(pkg)) {
                 suspended.remove(pkg)
                 continue
             }
@@ -78,7 +83,7 @@ class DeviceOwnerApplicationAllowlist(
         }
         var restored = 0
         for (pkg in plan.restore.sorted()) {
-            if (!isInstalled(pkg)) {
+            if (!installed(pkg)) {
                 managed.remove(pkg)
                 continue
             }
@@ -223,6 +228,12 @@ class DeviceOwnerApplicationAllowlist(
         }.getOrNull()?.let(protected::add)
         return protected
     }
+
+    private fun isPackageInstalled(pkg: String): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+        info.flags and ApplicationInfo.FLAG_INSTALLED != 0
+    }.getOrDefault(false)
 
     private fun isInstalled(pkg: String): Boolean {
         // Some PackageManager implementations omit a DPC-hidden package from ordinary lookups.
