@@ -19,14 +19,14 @@ final class ScopedManagementRoutes {
                         || route.matches("agent/v1/(releases|configurations/syncSummary|devices/[^/]+/(state|capabilities|configStatus|telemetry|events|commands(/[0-9]+)?|apps/latest|locations))")
                         || route.matches("applications/(search(/[^/]+)?|[0-9]+/versions)|play/(status|search)")
                         || route.matches("app-usage/(configuration/[0-9]+|report|summary|device/[^/]+/report)")
-                        || route.matches("network-access/(configuration/[0-9]+|requests(/[0-9]+/history)?)")
+                        || route.matches("network-access/(configuration/[0-9]+|device/[^/]+/activity|requests(/[0-9]+/history)?)")
                         || route.matches("app-requests(/[0-9]+/history)?");
             case "PUT":
                 return route.matches("users/current|configurations|configurations/application/upgrade|devices|app-usage/configuration/[0-9]+|network-access/configuration/[0-9]+");
             case "POST":
                 return route.matches("devices/(search|autocomplete|deleteBulk|[0-9]+/(description|applicationSettings(/notify)?))")
                         || route.matches("agent/v1/(token|bulk/commands|devices/[^/]+/(commands|sync|syncApps))")
-                        || route.matches("applications/selection|app-usage/device/[^/]+/override|network-access/(notifications/register|requests/[0-9]+/decision)|app-requests/[0-9]+/decision");
+                        || route.matches("applications/selection|app-usage/device/[^/]+/override|network-access/(notifications/register|device/[^/]+/activity|requests/[0-9]+/decision)|app-requests/[0-9]+/decision");
             case "DELETE":
                 return route.matches("devices/[0-9]+");
             default:

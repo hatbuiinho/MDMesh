@@ -9,6 +9,8 @@ public class ScopedManagementRoutesTest {
         assertTrue(ScopedManagementRoutes.allows("PUT", "/rest/private/configurations"));
         assertTrue(ScopedManagementRoutes.allows("POST", "/rest/private/agent/v1/devices/device-1/commands"));
         assertTrue(ScopedManagementRoutes.allows("POST", "/rest/private/agent/v1/token"));
+        assertTrue(ScopedManagementRoutes.allows("GET", "/rest/private/network-access/device/device-1/activity"));
+        assertTrue(ScopedManagementRoutes.allows("POST", "/rest/private/network-access/device/device-1/activity"));
         assertFalse(ScopedManagementRoutes.allows("GET", "/rest/private/users/all"));
         assertFalse(ScopedManagementRoutes.allows("PUT", "/rest/private/users"));
         assertFalse(ScopedManagementRoutes.allows("PUT", "/rest/private/configurations/copy"));
